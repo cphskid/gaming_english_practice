@@ -155,6 +155,7 @@ const SHELL = `
   </div>
   <span class="td-buffs"></span>
   <button class="td-say" disabled aria-label="再念一次">🔊</button>
+  <button class="td-speed" aria-label="切換遊戲速度">🐇 正常</button>
 </div>
 <div class="td-stage">
   <canvas class="td-cv" width="1088" height="576"></canvas>
@@ -203,6 +204,25 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   const elGuide = $<HTMLElement>('.td-guide')
   const elStory = $<HTMLElement>('.td-story')
   const elLore = $<HTMLButtonElement>('.td-lore')
+  const elSpeed = $<HTMLButtonElement>('.td-speed')
+  // 🐢 慢速（2026-11-30 問題回報 #100/#101：孩子想自己調速度）：整場時間變 0.7 倍，
+  // 怪、塔、出怪間隔一起變慢，難度比例不變，只是多一點時間看題、蓋塔。記在這台裝置。
+  const SLOW_KEY = 'td-slow'
+  let slow = false
+  try { slow = localStorage.getItem(SLOW_KEY) === '1' } catch { /* 讀不到就正常速 */ }
+  const syncSpeed = () => {
+    elSpeed.textContent = slow ? '🐢 慢速' : '🐇 正常'
+    elSpeed.classList.toggle('on', slow)
+  }
+  syncSpeed()
+  elSpeed.addEventListener('click', (ev) => {
+    ev.stopPropagation()
+    slow = !slow
+    try { localStorage.setItem(SLOW_KEY, slow ? '1' : '0') } catch { /* 存不了就這一場 */ }
+    ctx.audio.unlock(); ctx.audio.play('ui-tap')
+    syncSpeed()
+  })
+  elSpeed.addEventListener('pointerdown', (ev) => ev.stopPropagation())
   /** 這一關蓋得到的塔（新塔照關卡解鎖，見 data/towers.ts） */
   const BUILDABLE = rules.side?.towers ?? towersAt(level.no)
   /** 聽音幽靈要念字給你聽；這台裝置念不出來就退回看中文 */
@@ -1978,7 +1998,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (dead) return
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
-    if (S.phase !== 'done' && !paused) update(dt)
+    if (S.phase !== 'done' && !paused) update(slow ? dt * 0.7 : dt)
     // 地圖的圖還沒到就每三秒再敲一次。loadArt 正在跑就跟著同一趟，
     // 上一趟放棄了才會重開，所以在關卡裡也救得回來，不用退出去重進。
     if (!img[PARK ? 'p-castle' : 'tiles'] && now - artKick > 3000) { artKick = now; void (PARK ? loadArt(parkKeys) : loadArt()) }

@@ -269,6 +269,9 @@ button{font-family:inherit}
 .td-lore{position:absolute;left:10px;bottom:10px;z-index:5;width:44px;height:44px;border-radius:50%;border:3px solid #d29a32;
   background:#fff6dc;font-size:22px;cursor:pointer;box-shadow:0 3px 0 #a8731f}
 .td-lore[hidden]{display:none}
+.td-speed{flex:none;border:2px solid #d29a32;background:#fff6dc;color:#5a3a18;font-weight:800;font-size:13px;
+  border-radius:99px;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.td-speed.on{background:#d8f2c8;border-color:#4f9a3a;color:#2f5a1f}
 .td-start{position:absolute;pointer-events:auto;cursor:pointer;display:grid;grid-template-columns:auto auto;
   align-items:center;column-gap:6px;padding:5px 16px 5px 8px;border-radius:999px;border:3px solid #fff3c4;
   background:linear-gradient(#ff7b54,#d9412a);box-shadow:0 4px 0 #8f2a17,0 6px 14px rgba(0,0,0,.35);color:#fff;
@@ -610,6 +613,7 @@ h2.sec small{font-size:12px;font-weight:400;color:var(--muted)}
   .td-stat{font-size:14px}
   .td-say{width:32px;height:29px;font-size:15px}
   .td-say.wide{width:auto;height:32px;font-size:14px;padding:0 10px}
+  .td-speed{font-size:12px;padding:2px 8px}
   .leave{padding:3px 10px;font-size:12px}
   .td-tray{width:138px;padding:5px;gap:5px;border-width:2px}
   .td-card{padding:5px 7px}
