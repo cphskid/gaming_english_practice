@@ -13,7 +13,7 @@ import { iconImg, iconUrl } from '@/data/icons'
 import { legionById } from '@/data/legions'
 import { createHero } from '../hero'
 import { towerKey, unitAnchor, unitKey } from '../legion-art'
-import { DECOR, PARK_FALLBACK, mapUrl, PARK_TERRAIN_KEYS, SPRITES, buildParkTerrain, drawFrame } from './park'
+import { DECOR, PARK_FALLBACK, mapFlipped, mapUrl, PARK_TERRAIN_KEYS, SPRITES, buildParkTerrain, drawFrame } from './park'
 
 const W = 1088
 const H = 576
@@ -247,7 +247,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   let terrain: HTMLCanvasElement | null = null
   /**
    * 整張畫好的關卡底圖（2026-10-10 Chuck：路要跟選關大地圖同一種畫風，別太幼）。
-   * 一個版面一張（public/td-park/maps/<版面>.webp），上下翻的版面（名字結尾 M）拿同一張翻過來畫。
+   * 一個版面一張（public/td-park/maps/<版面>.webp）；上下翻的版面（名字結尾 M）第二、三章用重畫的 <版面>M-snow/-meadow.webp，其他才拿同一張翻過來畫。
    * 樹、石頭、路都已經畫在圖上，所以有這張就不畫 decor、也不用程式畫路；圖還沒到之前先用舊的程式地形墊著。
    */
   /**
@@ -282,8 +282,8 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   const parkKeys = (k: string) => k === LG_SOLDIER || k === LG_TOWER || VARIETY_KEYS.has(k) || k.startsWith('p-') && (mapFailed || !MAP_NAME || !PARK_FALLBACK.has(k)) &&
     // 別章的城堡和怪不用抓
     !((k.endsWith('-snow') || k.endsWith('-meadow')) && !k.endsWith(PSUF || '#'))
-  const MAP_NAME = PARK && level.skin.map ? level.skin.map.replace(/M$/, '') : ''
-  const MAP_FLIP = !!level.skin.map?.endsWith('M')
+  const MAP_NAME = PARK && level.skin.map ? level.skin.map : ''
+  const MAP_FLIP = mapFlipped(MAP_NAME, level.skin.tileset)
   const mapIm = new Image()
   let mapReady = false
   if (MAP_NAME) {

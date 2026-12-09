@@ -22,13 +22,16 @@ export const PARK_FALLBACK = new Set(['p-ground', 'p-road', 'p-sea', 'p-tree', '
 export const isParkKey = (k: string) => k.startsWith('p-') && !PARK_FALLBACK.has(k)
 
 /**
- * 每關畫好的底圖（public/td-park/maps/<版面>.webp）。上下翻的版面（結尾 M）用同一張。
+ * 每關畫好的底圖（public/td-park/maps/<版面>.webp）。上下翻的版面（結尾 M）在雪地、草原有重畫的 <版面>M-snow/-meadow.webp（2026-12-09，樹站正）。
  * 第二、三章同一個版面另外畫雪地、草原各一張：<版面>-snow.webp、<版面>-meadow.webp（2026-10-11）。
  */
 export function mapUrl(layoutName: string, tileset = ''): string {
   const suf = tileset === 'snow' || tileset === 'meadow' ? '-' + tileset : ''
-  return `${import.meta.env.BASE_URL}td-park/maps/${layoutName.replace(/M$/, '')}${suf}.webp`.replace(/([^:])\/{2,}/g, '$1/')
+  // 雪地、草原的上下翻版面有自己重畫的圖（<版面>M-snow.webp），樹和石頭是站正的；第一章沒有翻版面
+  return `${import.meta.env.BASE_URL}td-park/maps/${suf ? layoutName : layoutName.replace(/M$/, '')}${suf}.webp`.replace(/([^:])\/{2,}/g, '$1/')
 }
+/** 這張底圖要不要上下翻著畫：只有沒有專屬翻版圖的時候（2026-12-09 問題回報 #134「樹是反的」之前，第二、三章都是翻著畫） */
+export const mapFlipped = (layoutName: string, tileset = '') => layoutName.endsWith('M') && !(tileset === 'snow' || tileset === 'meadow')
 const prefetched = new Map<string, HTMLImageElement>()
 /** 先把某一關的底圖抓進瀏覽器快取：選關畫面閒著的時候、點開關卡卡片的那一刻 */
 export function prefetchMap(level: { chapter: number; skin: { map?: string; tileset?: string } }) {
