@@ -397,13 +397,26 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     )
   }
   function buzz(ms: number) { try { navigator.vibrate?.(ms) } catch { /* 有些瀏覽器沒有 */ } }
+  /**
+   * 念一個字。2026-12-11 問題回報 #138（Firefox）：答對時念剛點的字、馬上又 cancel 再念下一題，
+   * Firefox 會把下一題吞掉，之後還可能整個卡住不念。正在念的話先停掉、隔一下再念，只念最後一個；
+   * 卡在暫停狀態就 resume。
+   */
+  let speakSeq = 0
   function speak(t: string) {
     if (!('speechSynthesis' in window)) return
+    const my = ++speakSeq
+    const go = () => {
+      if (my !== speakSeq) return
+      try {
+        const u = new SpeechSynthesisUtterance(t)
+        u.lang = 'en-US'; u.rate = 0.85
+        speechSynthesis.speak(u)
+        if (speechSynthesis.paused) speechSynthesis.resume()
+      } catch { /* 念不出來就算了 */ }
+    }
     try {
-      speechSynthesis.cancel()
-      const u = new SpeechSynthesisUtterance(t)
-      u.lang = 'en-US'; u.rate = 0.85
-      speechSynthesis.speak(u)
+      if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); window.setTimeout(go, 150) } else go()
     } catch { /* 念不出來就算了 */ }
   }
 
@@ -577,7 +590,8 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       gainCrystals(CRYSTAL.perCorrect, e.x, e.y - 58)
       S.rings.push({ x: e.x, y: e.y - 20, r: 16, max: 56, life: 0.42, dur: 0.42, color: '#ffe08a' })
       volley(e)
-      speak(e.word.word)
+      // 聽音幽靈答對不再念剛點的字：孩子會以為那是下一題（#138），下一題馬上會念
+      if (e.kind !== 'ghost') speak(e.word.word)
     } else {
       S.combo = 0
       e.bad = 0.5; e.shake = 0.35
