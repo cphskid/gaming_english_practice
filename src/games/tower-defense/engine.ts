@@ -13,6 +13,7 @@ import { iconImg, iconUrl } from '@/data/icons'
 import { legionById } from '@/data/legions'
 import { createHero } from '../hero'
 import { towerKey, unitAnchor, unitKey } from '../legion-art'
+import { fx } from '@/core/fx'
 import { DECOR, PARK_FALLBACK, mapFlipped, mapUrl, PARK_TERRAIN_KEYS, SPRITES, buildParkTerrain, drawFrame } from './park'
 
 const W = 1088
@@ -91,6 +92,11 @@ interface Enemy {
   charging: number
   /** 史萊姆分裂出來的小隻，不會再分 */
   child: boolean
+  /** 打擊感（2026-12-17）：被打中閃白還剩幾秒；被打退（只動畫面，不改路上位置）還剩幾秒、往哪退 */
+  hitF?: number
+  kb?: number
+  kbx?: number
+  kby?: number
 }
 
 interface Soldier { x: number; y: number; path: number; dist: number; hp: number; maxHp: number; lv: number; respawn: number }
@@ -396,7 +402,93 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       () => elToast.classList.remove('on'), 1600,
     )
   }
-  function buzz(ms: number) { try { navigator.vibrate?.(ms) } catch { /* 有些瀏覽器沒有 */ } }
+  /** 手機震動跟著「畫面特效」開關（src/core/fx.ts）：輕柔就不震 */
+  function buzz(ms: number | number[]) { fx.buzz(ms) }
+
+  // ---------------------------------------------------------------- 打擊感（2026-12-17 Chuck 照評估建議）
+  // 只給「答對、打中、打倒」：頓一下（頓幀）、怪閃白、往後退一小段、命中火花；
+  // 整關最後一擊和打倒魔王再加重：頓久一點、慢動作、畫面震、淡淡閃一下。
+  // 答錯不加料（照舊只晃一下＋✗）。上限與「輕柔」模式都在 src/core/fx.ts，跟樂園齒輪同一個開關。
+  // 頓幀和慢動作只影響這台的畫面時間；塔防是單人，不牽涉同步。
+  interface Spark { x: number; y: number; vx: number; vy: number; life: number; dur: number; color: string; len: number }
+  const sparks: Spark[] = []
+  let stopT = 0, slowT = 0, camT = 0, camPx = 0, flashA = 0, finaleT = 0
+  const meter = fx.meter()
+  const KB_DUR = 0.18
+  function sparkAt(x: number, y: number, n: number, color: string, spd = 260) {
+    n = fx.parts(n)
+    for (let i = 0; i < n && sparks.length < 70; i++) {
+      const a = Math.random() * Math.PI * 2, v = spd * (0.45 + Math.random() * 0.55)
+      const dur = 0.22 + Math.random() * 0.16
+      sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: dur, dur, color, len: 10 + Math.random() * 9 })
+    }
+  }
+  function shakeCam(px: number, sec: number) {
+    const cw = cv.clientWidth || W
+    camPx = Math.max(camPx, (fx.shake(px, cw) * W) / cw)
+    camT = Math.max(camT, fx.shakeSec(sec))
+  }
+  /** 打中一隻：power＝幾座塔一起打（越多越重） */
+  function impact(e: Enemy, power: number, color: string, kill: boolean) {
+    e.hitF = 0.1
+    const ahead = pointAt(PATHS[e.path], e.dist + 6)
+    const dx = e.x - ahead.x, dy = e.y - ahead.y, d = Math.hypot(dx, dy) || 1
+    const k = Math.min(10, 4 + power * 2)
+    e.kb = KB_DUR; e.kbx = (dx / d) * k; e.kby = (dy / d) * k
+    sparkAt(e.x, e.y - 26, (kill ? 12 : 6) + power * 2, color)
+    stopT = Math.max(stopT, fx.stop(kill ? 0.06 : 0.035 + 0.01 * power))
+  }
+  /** 打倒魔王／整關最後一擊 */
+  function bigFinish(x: number, y: number, last: boolean) {
+    stopT = fx.stop(0.08)
+    slowT = Math.max(slowT, fx.slow(last ? 0.55 : 0.4))
+    shakeCam(6, 0.25)
+    flashA = Math.max(flashA, fx.flash(0.25))
+    sparkAt(x, y - 30, 22, '255,224,138', 340)
+    S.rings.push({ x, y: y - 24, r: 18, max: 110, life: 0.6, dur: 0.6, color: '#ffe08a' })
+    buzz([20, 40, 20])
+  }
+  /** 特效計時都用真實時間走：頓幀時火花和閃白照樣淡掉 */
+  function fxStep(real: number) {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i]
+      p.life -= real; p.x += p.vx * real; p.y += p.vy * real; p.vx *= 0.9; p.vy = p.vy * 0.9 + 300 * real
+      if (p.life <= 0) sparks.splice(i, 1)
+    }
+    for (const e of S.enemies) {
+      if (e.hitF) e.hitF = Math.max(0, e.hitF - real)
+      if (e.kb) e.kb = Math.max(0, e.kb - real)
+    }
+    if (camT > 0) { camT -= real; if (camT <= 0) camPx = 0 }
+    if (flashA > 0) flashA = Math.max(0, flashA - real * 1.6)
+    if (finaleT > 0) finaleT -= real
+  }
+  function drawSparks() {
+    if (!sparks.length) return
+    c2d.lineCap = 'round'
+    for (const p of sparks) {
+      const t = p.life / p.dur, v = Math.hypot(p.vx, p.vy) || 1
+      c2d.strokeStyle = 'rgba(' + p.color + ',' + Math.min(1, t * 1.6) + ')'
+      c2d.lineWidth = 2.5 + 2.5 * t
+      c2d.beginPath(); c2d.moveTo(p.x, p.y); c2d.lineTo(p.x - (p.vx / v) * p.len * t, p.y - (p.vy / v) * p.len * t); c2d.stroke()
+    }
+  }
+  /** 閃白用的整張白色剪影（被打到才做，一種怪一張） */
+  const whiteCache = new Map<HTMLImageElement | HTMLCanvasElement, HTMLCanvasElement>()
+  function whiteOf(im: HTMLImageElement | HTMLCanvasElement): HTMLCanvasElement {
+    let c = whiteCache.get(im)
+    if (!c) {
+      c = document.createElement('canvas')
+      c.width = im.width; c.height = im.height
+      const g = c.getContext('2d')!
+      g.drawImage(im, 0, 0)
+      g.globalCompositeOperation = 'source-in'
+      g.fillStyle = '#fff'
+      g.fillRect(0, 0, c.width, c.height)
+      whiteCache.set(im, c)
+    }
+    return c
+  }
   /**
    * 念一個字。2026-12-11 問題回報 #138（Firefox）：答對時念剛點的字、馬上又 cancel 再念下一題，
    * Firefox 會把下一題吞掉，之後還可能整個卡住不念。正在念的話先停掉、隔一下再念，只念最後一個；
@@ -648,6 +740,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       const smash = shooters >= 2 || hits.some((t) => TOWERS[t.kind].breaksShield)
       if (!smash) {
         S.pops.push({ x: e.x, y: e.y - 46, text: '盾破了！再答一次', color: '#d8ecff', life: 1.3 })
+        impact(e, 1, '216,236,255', false)
         ctx.audio.play('enemy-hit')
         pickQuestion()
         return
@@ -669,6 +762,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (shooters > 1)
       S.pops.push({ x: e.x + 18, y: e.y - 22, text: '集火 ×' + mult.toFixed(1), color: '#ffd05a', life: 1 })
     if (e.hp <= 0) dead.add(e)
+    impact(e, shooters, hits.length ? (SHOT_COLOR[hits[0].kind] ?? '255,240,190') : '159,208,255', e.hp <= 0)
 
     // 冰霜塔：打到的那隻凍慢一陣子
     for (const t of hits) {
@@ -695,6 +789,8 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       for (const { o } of list) {
         o.hp -= dmg
         o.shake = 0.25
+        o.hitF = 0.08
+        sparkAt(o.x, o.y - 24, 3, '214,160,255', 180)
         S.pops.push({ x: o.x + 14, y: o.y - 34, text: '-' + dmg, color: '#e2c2ff', life: 0.8 })
         if (o.hp <= 0) dead.add(o)
       }
@@ -710,6 +806,8 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
         for (const { o } of list) {
           o.hp -= dmg
           o.shake = 0.25
+          o.hitF = 0.08
+          sparkAt(o.x, o.y - 24, 3, '159,208,255', 180)
           S.pops.push({ x: o.x + 14, y: o.y - 34, text: '-' + dmg, color: '#9fd0ff', life: 0.8 })
           if (o.hp <= 0) dead.add(o)
         }
@@ -724,6 +822,12 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
         if (d.kind === 'slime' && !d.child) splitSlime(d)
         if (d.kind === 'cage') toast('救出露米了！🧚')
       }
+      // 整關最後一隻倒下，或打倒魔王：加重收尾（結算畫面晚一點點才出來，讓這一下演完）
+      const boss = [...dead].find((d) => d.boss)
+      if (S.wave >= rules.waves.length && !S.spawnQueue.length && !S.enemies.length) {
+        bigFinish((boss ?? e).x, (boss ?? e).y, true)
+        finaleT = fx.slow(1) > 0 ? 0.9 : 0.35
+      } else if (boss) bigFinish(boss.x, boss.y, false)
     } else ctx.audio.play('enemy-hit')
     pickQuestion()
   }
@@ -1013,12 +1117,15 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
 
       if (S.hp <= 0) return finish(false)
       if (!S.spawnQueue.length && !S.enemies.length) {
-        if (S.wave >= rules.waves.length) return finish(true)
-        S.wave++
-        S.phase = 'build'
-        S.target = null
-        gainCrystals(CRYSTAL.perWave, layout.castle.x - 60, layout.castle.y - 100)
-        syncUI(); syncQuiz()
+        if (S.wave >= rules.waves.length) {
+          if (finaleT <= 0) return finish(true)   // 最後一擊的慢動作演完才結算
+        } else {
+          S.wave++
+          S.phase = 'build'
+          S.target = null
+          gainCrystals(CRYSTAL.perWave, layout.castle.x - 60, layout.castle.y - 100)
+          syncUI(); syncQuiz()
+        }
       }
     }
 
@@ -1190,6 +1297,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       c2d.beginPath(); c2d.arc(r.x, r.y, r.r + (r.max - r.r) * t, 0, 7); c2d.stroke()
       c2d.globalAlpha = 1
     }
+    drawSparks()
     hero.drawFx(c2d)
     if (PARK) drawGuideArrows()
     // 一次性的圖片特效。治療用的是素材包裡修士的 Heal_Effect，11 格。
@@ -1477,12 +1585,16 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   function drawEnemy(e: Enemy) {
     const im = img[e.art]
     const sc = (1 + (e.press > 0 ? Math.sin((e.press / PRESS) * Math.PI) * 0.18 : 0)) * e.scale
-    const sh = e.shake > 0 ? Math.sin(e.shake * 70) * 4 : 0
+    // 被打退：退出去再滑回來（只動畫面）
+    const kbk = e.kb ? Math.sin((e.kb / KB_DUR) * Math.PI * 0.5) : 0
+    const sh = (e.shake > 0 ? Math.sin(e.shake * 70) * 4 : 0) + (e.kbx ?? 0) * kbk
+    const kbY = (e.kby ?? 0) * kbk
+    const white = e.hitF ? Math.min(1, e.hitF / 0.06) * 0.85 : 0
     shadow(e.x + sh, e.y + 1, 21 * e.scale)
     // 蝙蝠飛在半空中（影子留在地上），身體上下飄
     const fly = e.kind === 'bat' ? 22 + Math.sin(S.t * 6 + e.dist * 0.05) * 4 : 0
     c2d.save()
-    c2d.translate(e.x + sh, e.y - fly); c2d.scale(sc, sc); c2d.translate(-(e.x + sh), -e.y)
+    c2d.translate(e.x + sh, e.y - fly + kbY); c2d.scale(sc, sc); c2d.translate(-(e.x + sh), -e.y)
     if (e.kind === 'ghost') c2d.globalAlpha = 0.82
     // 特殊怪有自己的動作條（pv-en-<種類>）；還沒到之前先拿哥布林換色墊著（data/enemies.ts 的 tint）
     const own = PARK && e.kind ? SPRITES['en-' + e.kind] : undefined
@@ -1497,6 +1609,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       const f = e.good > 0 || (e.shake > 0 && e.bad <= 0) ? 4 : e.charging > 0 ? 2 + (Math.floor(S.t * 6) % 2) : e.frame < 3.5 ? 0 : 1
       const bob = f < 2 ? Math.abs(Math.sin((e.frame / 7) * Math.PI * 2)) * 3 : 0
       drawFrame(c2d, foeIm!, FOE_SPEC.frames, FOE_SPEC.anchor, f, e.x + sh, e.y + 4 - bob, 60 * FOE_H, flip)
+      if (white) { const a = c2d.globalAlpha; c2d.globalAlpha = a * white; drawFrame(c2d, whiteOf(foeIm!), FOE_SPEC.frames, FOE_SPEC.anchor, f, e.x + sh, e.y + 4 - bob, 60 * FOE_H, flip); c2d.globalAlpha = a }
     } else if (sp && pim && (pim instanceof HTMLCanvasElement || pim.complete)) {
       // 走路是第 2、1、3、1 格輪流；剛被打中（答對的那隻）換成縮一下的那格。
       // 面向看牠接下來往哪裡走：路往左彎的那一段要翻面。
@@ -1504,6 +1617,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       const flip = ahead.x < e.x - 0.5
       const f = e.good > 0 || (e.shake > 0 && e.bad <= 0) ? 3 : [1, 0, 2, 0][Math.floor(e.frame / 1.75) % 4]
       drawFrame(c2d, pim, sp.frames, sp.anchor, f, e.x + sh, e.y + 4, 60, flip)
+      if (white) { const a = c2d.globalAlpha; c2d.globalAlpha = a * white; drawFrame(c2d, whiteOf(pim), sp.frames, sp.anchor, f, e.x + sh, e.y + 4, 60, flip); c2d.globalAlpha = a }
     } else if (im?.complete) {
       // 圖框下緣有透明留白，腳大約在 73% 的位置，要往下挪才會真的踩在地上
       c2d.drawImage(im, (e.frame | 0) % 7 * 64, 0, 64, 64, e.x + sh - 42, e.y - 62, 84, 84)
@@ -2010,16 +2124,31 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   let artKick = last
   function loop(now: number) {
     if (dead) return
-    const dt = Math.min(0.05, (now - last) / 1000)
+    const real = Math.min(0.05, (now - last) / 1000)
     last = now
-    if (S.phase !== 'done' && !paused) update(slow ? dt * 0.7 : dt)
+    meter(real)
+    // 頓幀：這幾格遊戲時間停住；慢動作：遊戲時間變慢。特效自己照真實時間走
+    let dt = real
+    if (stopT > 0) { stopT -= real; dt = 0 } else if (slowT > 0) { slowT -= real; dt *= 0.35 }
+    fxStep(real)
+    if (S.phase !== 'done' && !paused && dt > 0) update(slow ? dt * 0.7 : dt)
     // 地圖的圖還沒到就每三秒再敲一次。loadArt 正在跑就跟著同一趟，
     // 上一趟放棄了才會重開，所以在關卡裡也救得回來，不用退出去重進。
     if (!img[PARK ? 'p-castle' : 'tiles'] && now - artKick > 3000) { artKick = now; void (PARK ? loadArt(parkKeys) : loadArt()) }
     syncBuffs()
     autoReplay()
-    if (PARK) { syncGuide(); if (incoming > 0) incoming -= Math.min(0.05, dt) }
-    draw()
+    if (PARK) { syncGuide(); if (incoming > 0) incoming -= real }
+    // 畫面震：整張稍微放大一點點再移，邊邊不會露出上一格
+    if (camT > 0 && camPx > 0) {
+      c2d.save()
+      const k = Math.min(1, camT / 0.12)
+      c2d.translate(W / 2 + (Math.random() * 2 - 1) * camPx * k, H / 2 + (Math.random() * 2 - 1) * camPx * k)
+      c2d.scale(1 + (2.2 * camPx) / W, 1 + (2.2 * camPx) / W)
+      c2d.translate(-W / 2, -H / 2)
+      draw()
+      c2d.restore()
+    } else draw()
+    if (flashA > 0) { c2d.fillStyle = 'rgba(255,255,255,' + flashA + ')'; c2d.fillRect(0, 0, W, H) }
     raf = requestAnimationFrame(loop)
   }
 

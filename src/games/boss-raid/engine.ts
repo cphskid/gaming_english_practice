@@ -1,4 +1,5 @@
 import type { GameContext, GameHandle, LiveMove, RaidSeatInfo, Word } from '@/core/types'
+import { fx, fxCalm } from '@/core/fx'
 import { iconImg } from '@/data/icons'
 import { BOSS_BY_ID, BOSSES, raidUrl, type BossDef } from '@/data/bosses'
 import { legionById, legionUnitArt } from '@/data/legions'
@@ -570,9 +571,8 @@ export function mountBossRaid(root: HTMLElement, ctx: GameContext): GameHandle {
       front ? { x: front.x, y: unitY(front) - 30 } : bossSpot(1))
   }
 
-  function buzz(ms: number) {
-    try { navigator.vibrate?.(ms) } catch { /* 沒有震動就算了 */ }
-  }
+  /** 手機震動跟著「畫面特效」開關（src/core/fx.ts）：輕柔就不震 */
+  function buzz(ms: number) { fx.buzz(ms) }
 
   function speak(t: string) {
     if (!('speechSynthesis' in window)) return
@@ -1099,7 +1099,8 @@ export function mountBossRaid(root: HTMLElement, ctx: GameContext): GameHandle {
 
   function draw() {
     c2d.save()
-    if (S.shakeCam > 0) c2d.translate(Math.sin(S.anim * 90) * 4, 0)
+    // 只動畫面（多人同步的狀態不受影響）；輕柔模式不震
+    if (S.shakeCam > 0 && !fxCalm()) c2d.translate(Math.sin(S.anim * 90) * 4, 0)
     drawField()
     drawBoss()
     for (let i = 0; i < n; i++) drawCastle(i)

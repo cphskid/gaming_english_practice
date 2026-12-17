@@ -1,4 +1,5 @@
 import type { GameContext, GameHandle, LiveMove, Move, Opponent, Word } from '@/core/types'
+import { fx } from '@/core/fx'
 import { makeFeeder } from '@/core/opponent'
 import { iconImg, iconUrl } from '@/data/icons'
 import { ART, TERRAIN_KEYS, loadArt, onArt } from '../tower-defense/art'
@@ -918,9 +919,8 @@ export function mountTugOfWar(root: HTMLElement, ctx: GameContext): GameHandle {
     settle(S.spell.slips === 0, w, front, { x: W / 2, y: SPELL.slotY + SPELL.slotH })
   }
 
-  function buzz(ms: number) {
-    try { navigator.vibrate?.(ms) } catch { /* 沒有震動就算了 */ }
-  }
+  /** 手機震動跟著「畫面特效」開關（src/core/fx.ts）：輕柔就不震 */
+  function buzz(ms: number) { fx.buzz(ms) }
 
   function speak(t: string) {
     if (!('speechSynthesis' in window)) return
