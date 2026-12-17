@@ -3,6 +3,7 @@ import type { Student } from '@/core/types'
 import { repo } from '@/net'
 import { audio } from '@/audio'
 import { ui } from './park-ui'
+import { fxMode, setFxMode } from '@/core/fx'
 
 /**
  * 學生自己的設定：聲音、改密碼、改暱稱、換班。
@@ -30,6 +31,8 @@ export function Settings({
   const [busy, setBusy] = useState(false)
   // 音樂開關記在這台裝置上，跟帳號無關——同一個孩子換一台就是另一個環境。
   const [music, setMusic] = useState(audio.isMusicOn)
+  // 畫面特效也記在這台裝置，跟樂園齒輪裡的「畫面特效」是同一個開關
+  const [calmFx, setCalmFx] = useState(fxMode() === 'calm')
 
   async function run(what: () => Promise<string>) {
     setBusy(true); setError(null); setNote(null)
@@ -72,6 +75,18 @@ export function Settings({
         </label>
         <p className="hint">
           只有兵推對戰那三分鐘會有音樂，關卡裡不會。在教室裡覺得吵就關掉，答對答錯的音效不受影響。
+        </p>
+      </div>
+
+      <div className="form panel">
+        <h2>畫面特效</h2>
+        <label className="switch">
+          <input type="checkbox" checked={calmFx}
+            onChange={(e) => { setCalmFx(e.target.checked); setFxMode(e.target.checked ? 'calm' : 'full') }} />
+          <span>輕柔模式</span>
+        </label>
+        <p className="hint">
+          打開以後，打倒怪物時畫面不會震、不會閃，也沒有慢動作；打中的手感和音效還在。看了會頭暈就打開，樂園那邊也會一起換。
         </p>
       </div>
 
