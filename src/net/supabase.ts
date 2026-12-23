@@ -1,3 +1,4 @@
+import type { CampRow } from '@/core/camp'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type {
   AdminClassRow, AnswerEvent, Character, ClassRoom, Job, LevelProgress, Skill, Staff,
@@ -418,6 +419,20 @@ export class SupabaseRepository implements Repository {
    * 老師報表用。只有這個班的老師撈得到，別人撈回來是空的（權限擋在資料庫）。
    * 報表變重的時候改用 class_most_missed() 與 class_overview()，那兩支是在資料庫裡算完才回來。
    */
+  async campState(): Promise<CampRow[]> {
+    const { data, error } = await this.db.rpc('camp_state')
+    fail('讀取訓練營失敗', error)
+    return ((data as [number, Skill, number, number, number, number][] | null) ?? []).map(([w, s, d, x, m, t]) => ({
+      wordId: w, skill: s, okDays: d, wrong: x, mastered: !!m, today: !!t,
+    }))
+  }
+
+  async campFinish(sessionId: string): Promise<{ coins: number }> {
+    const { data, error } = await this.db.rpc('camp_finish', { p_session: sessionId })
+    fail('訓練營結算失敗', error)
+    return { coins: (data as { coins?: number } | null)?.coins ?? 0 }
+  }
+
   async loadClassEvents(classCode: string): Promise<AnswerEvent[]> {
     const { data, error } = await this.db
       .from('answer_events')

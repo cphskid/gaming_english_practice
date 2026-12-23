@@ -1,3 +1,4 @@
+import type { CampRow } from '@/core/camp'
 import type {
   AdminClassRow, AnswerEvent, Character, ClassRoom, LevelProgress, Mode, Move, Staff, Student,
   TeacherRow, WordStatEntry, Skill,
@@ -111,6 +112,11 @@ export interface Repository {
    * 那張表，不然一個學生一年好幾萬列，每次登入都撈回來跑一遍，學校的平板會卡住。
    */
   loadWordStats(studentId: string): Promise<WordStatEntry[]>
+
+  /** 錯字訓練營：每個字每種題型的練熟進度（supabase/guardian_camp.sql camp_state） */
+  campState(studentId: string): Promise<CampRow[]>
+  /** 訓練營練完一輪：每天第一輪給時光幣。coins＝這次拿到多少（今天拿過就是 0） */
+  campFinish(sessionId: string): Promise<{ coins: number }>
 
   // -------------------------------------------------------------- 老師
   /** 老師與管理員用真的 email 登入，跟學生走不同的路。 */

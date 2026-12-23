@@ -36,6 +36,7 @@ import { Leaderboard } from './Leaderboard'
 import { PeerProfile, Profile } from './Profile'
 import { RoomList, RoomLobby, familiarity, useRoomList, useRoomState } from './Room'
 import { Versus } from './Versus'
+import { Camp } from './Camp'
 import { FeedbackButton } from './Feedback'
 import { Changelog } from './Changelog'
 import { NoticeLayer } from './Notice'
@@ -46,7 +47,7 @@ import { LEVELS } from '@/data/levels'
 type Screen =
   | 'boot' | 'login' | 'staff' | 'create' | 'select' | 'shop' | 'character' | 'board'
   | 'play' | 'result' | 'teacher' | 'admin' | 'settings' | 'rooms' | 'lobby' | 'versus'
-  | 'profile' | 'peer' | 'blocked'
+  | 'profile' | 'peer' | 'blocked' | 'camp'
 
 interface Playing {
   /** 對戰沒有關卡 */
@@ -811,11 +812,23 @@ export function App() {
           }}
           onRooms={() => setScreen('rooms')}
           onVersus={() => setScreen('versus')}
+          onCamp={() => setScreen('camp')}
           onSettings={() => setScreen('settings')}
           onShop={() => setScreen('shop')}
           onCharacter={() => setScreen('character')}
           onBoard={() => setScreen('board')}
           onProfile={() => setScreen('profile')}
+        />
+      )}
+
+      {screen === 'camp' && student && (
+        <Camp
+          student={student} stat={stat} progress={progress}
+          onBack={() => setScreen('select')}
+          onChanged={() => {
+            void repo.loadWordStats(student.id).then((st) => setStat(WordStat.fromEntries(st))).catch(() => {})
+            void repo.loadCharacter(student.id).then(setCharacter).catch(() => {})
+          }}
         />
       )}
 
