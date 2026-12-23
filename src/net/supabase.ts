@@ -1,3 +1,4 @@
+import type { OwnedPet } from '@/data/pets'
 import type { CampRow } from '@/core/camp'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type {
@@ -431,6 +432,12 @@ export class SupabaseRepository implements Repository {
     const { data, error } = await this.db.rpc('camp_finish', { p_session: sessionId })
     fail('訓練營結算失敗', error)
     return { coins: (data as { coins?: number } | null)?.coins ?? 0 }
+  }
+
+  async guardianPets(): Promise<OwnedPet[]> {
+    const { data, error } = await this.db.rpc('guardian_pets')
+    if (error) return [] // 寵物讀不到就露米代打，不擋開戰
+    return (data as OwnedPet[] | null) ?? []
   }
 
   async loadClassEvents(classCode: string): Promise<AnswerEvent[]> {

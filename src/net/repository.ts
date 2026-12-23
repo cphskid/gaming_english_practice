@@ -1,3 +1,4 @@
+import type { OwnedPet } from '@/data/pets'
 import type { CampRow } from '@/core/camp'
 import type {
   AdminClassRow, AnswerEvent, Character, ClassRoom, LevelProgress, Mode, Move, Staff, Student,
@@ -117,6 +118,8 @@ export interface Repository {
   campState(studentId: string): Promise<CampRow[]>
   /** 訓練營練完一輪：每天第一輪給時光幣。coins＝這次拿到多少（今天拿過就是 0） */
   campFinish(sessionId: string): Promise<{ coins: number }>
+  /** 寵物上戰場：寵物島的夥伴（supabase/guardian_pets.sql）。本機版看 localStorage td-test-pets（測試用） */
+  guardianPets(): Promise<OwnedPet[]>
 
   // -------------------------------------------------------------- 老師
   /** 老師與管理員用真的 email 登入，跟學生走不同的路。 */

@@ -322,6 +322,12 @@ export interface GameContext {
   raid?: RaidLink
   /** 遊戲自己決定什麼時候結束 */
   finish(outcome: GameOutcome): void
+  /**
+   * 寵物上戰場（2026-12-24）：寵物島的夥伴，守塔開戰前挑一隻帶上場（見 data/pets.ts）。
+   * 只有單人守塔會給；沒給或空陣列＝露米代打。petArt 是寵物島的圖（樂園網站上的 img/pet/）。
+   */
+  pets?: { id: number; species: string; name: string; stage: 1 | 2 | 3 }[]
+  petArt?: (species: string, stage: number, pose: string) => string
 }
 
 /** 魔王團戰的一個座位（第幾號座位＝戰場上第幾座城） */

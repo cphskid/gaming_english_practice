@@ -1,3 +1,4 @@
+import type { OwnedPet } from '@/data/pets'
 import { newCharacter, studentId } from '@/core/character'
 import { campFromEvents, type CampRow } from '@/core/camp'
 import { buy, consume, count } from '@/core/inventory'
@@ -422,6 +423,10 @@ export class LocalRepository implements Repository {
 
   async campFinish(): Promise<{ coins: number }> {
     return { coins: 0 } // 本機版沒有樂園時光幣
+  }
+
+  async guardianPets(): Promise<OwnedPet[]> {
+    return read<OwnedPet[]>('td-test-pets', [])
   }
 
   async loadClassEvents(classCode: string): Promise<AnswerEvent[]> {
