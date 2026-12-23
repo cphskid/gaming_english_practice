@@ -1754,3 +1754,39 @@ h1,h2,h3{color:var(--wood)}
 .td-say.td-say-hot{background:#ff9f2e;box-shadow:0 3px 0 #b8620f;animation:tdSayHot 1.2s ease-in-out infinite}
 @keyframes tdSayHot{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 .td-quiz:has(+ .td-buffs + .td-say-hot){cursor:pointer}
+
+/* 寵物上戰場（2026-12-24）：左下角一張寵物卡，點了派出／換位置／放能力；換夥伴跳一個小清單 */
+.td-pet{position:absolute;left:62px;bottom:8px;z-index:5;display:flex;align-items:flex-end;gap:4px}
+.td-pet[hidden],.td-petpick[hidden]{display:none}
+.td-pet-go{display:flex;align-items:center;gap:6px;padding:3px 10px 3px 3px;border-radius:99px;border:3px solid #d29a32;
+  background:linear-gradient(#fff8e6,#f4e1b6);color:#4a2e14;cursor:pointer;box-shadow:0 3px 0 #a8731f;font:inherit;text-align:left}
+.td-pet-go img{width:40px;height:40px;object-fit:contain;border-radius:50%;background:#fffaf0}
+.td-pet-go span{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.td-pet-go b{font-size:13.5px;white-space:nowrap}
+.td-pet-go small{font-size:11.5px;font-weight:700;color:#8a5a1a;white-space:nowrap}
+.td-pet-go small .ic-img{vertical-align:-.15em}
+.td-pet-bar{display:block;width:84px;height:6px;margin-top:2px;border-radius:99px;background:#e6d3a6;overflow:hidden}
+.td-pet-bar u{display:block;height:100%;background:linear-gradient(90deg,#ff9be0,#b98cff,#7fd0ff);text-decoration:none}
+.td-pet.placing .td-pet-go{border-color:#5fae3c;box-shadow:0 0 0 3px rgba(95,174,60,.45),0 3px 0 #3c7a22}
+.td-pet.full .td-pet-go{animation:td-start 1s ease-in-out infinite;border-color:#e87fd0}
+.td-pet-sw{border:2px solid #d29a32;background:#fff6dc;color:#5a3a18;font-weight:800;font-size:12px;border-radius:99px;padding:3px 9px;cursor:pointer;margin-bottom:4px}
+.td-petpick{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;background:rgba(30,18,6,.45)}
+.td-pp-box{width:min(94%,560px);max-height:92%;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:16px;
+  background:linear-gradient(#fff8e6,#f4e1b6);border:3px solid #d29a32;color:#4a2e14;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.td-pp-h{font-size:16px;text-align:center}
+.td-pp-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.td-pp{display:grid;grid-template-columns:44px 1fr;grid-template-rows:auto auto;column-gap:6px;align-items:center;text-align:left;padding:4px 8px 4px 4px;
+  border-radius:12px;border:2px solid #e2c27f;background:#fffaf0;color:#4a2e14;cursor:pointer;font:inherit}
+.td-pp img{grid-row:span 2;width:44px;height:44px;object-fit:contain}
+.td-pp b{font-size:14px}
+.td-pp small{font-size:11.5px;color:#8a6a40;font-weight:700}
+.td-pp.on{border-color:#5fae3c;background:#e8ffd8}
+.td-pp.off{opacity:.55;filter:grayscale(.8);cursor:default}
+.td-pp-x{align-self:center;border:2px solid #d29a32;background:#fff6dc;color:#5a3a18;font-weight:800;border-radius:99px;padding:5px 18px;cursor:pointer}
+@media (max-width:700px),(max-height:430px){
+  .td-pet{left:54px;bottom:4px}
+  .td-pet-go{padding:2px 8px 2px 2px}
+  .td-pet-go img{width:32px;height:32px}
+  .td-pet-go b{font-size:12px}
+  .td-pet-go small{font-size:10.5px}
+}

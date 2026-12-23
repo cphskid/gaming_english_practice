@@ -1,3 +1,5 @@
+import type { OwnedPet } from '@/data/pets'
+import { PARK_URL } from '@/net'
 import { useEffect, useRef, useState } from 'react'
 import type {
   GameContext, GameHandle, GameModule, GameOutcome, Job, LevelData, Opponent, Question, RaidLink, Skill,
@@ -19,7 +21,7 @@ import type { IconName } from '@/data/icons'
  * 所以每一個新遊戲都自動有返回路徑，不用各寫一次。
  */
 export function GameHost({
-  game, level, session, studentId, job, color, legion, items, opponent, raid,
+  game, level, session, studentId, job, color, legion, items, opponent, raid, pets,
   nextQuestion, onFinish, onLeave, onUseItem,
 }: {
   game: GameModule
@@ -28,6 +30,8 @@ export function GameHost({
   opponent?: Opponent | null
   /** 魔王團戰才有 */
   raid?: RaidLink
+  /** 寵物上戰場：單人守塔才給（見 data/pets.ts） */
+  pets?: OwnedPet[]
   session: Session
   studentId: string
   job: Job
@@ -57,6 +61,8 @@ export function GameHost({
     const el = ref.current
     if (!el) return
     let done = false
+    // 寵物圖在樂園網站上；本機開發可以用 localStorage td-test-petart 指到測試站看真的圖
+    const petBase = PARK_URL ?? (import.meta.env.DEV ? localStorage.getItem('td-test-petart') : null)
 
     const ctx: GameContext = {
       level,
@@ -65,6 +71,8 @@ export function GameHost({
       legion,
       opponent: opponent ?? null,
       raid,
+      pets,
+      petArt: petBase ? (sp, st, pose) => `${petBase}img/pet/${sp}/${st}-${pose}.webp` : undefined,
       nextQuestion: (skill) => nextRef.current(skill),
       report: (r) => { session.report(studentId, { ...r, combo: session.comboOf(studentId) }) },
       audio,
@@ -74,7 +82,7 @@ export function GameHost({
     const handle = game.mount(el, ctx)
     handleRef.current = handle
     return () => { handleRef.current = null; handle.destroy() }
-  }, [game, level, session, studentId, job, color, legion, opponent, raid])
+  }, [game, level, session, studentId, job, color, legion, opponent, raid, pets])
 
   /**
    * 道具列放在容器，不放在遊戲裡——跟離開鍵同一個道理：

@@ -37,6 +37,7 @@ import { PeerProfile, Profile } from './Profile'
 import { RoomList, RoomLobby, familiarity, useRoomList, useRoomState } from './Room'
 import { Versus } from './Versus'
 import { Camp } from './Camp'
+import type { OwnedPet } from '@/data/pets'
 import { FeedbackButton } from './Feedback'
 import { Changelog } from './Changelog'
 import { NoticeLayer } from './Notice'
@@ -96,6 +97,8 @@ export function App() {
   useEffect(() => { if (screen === 'create' || screen === 'select') playMark(screen) }, [screen])
   const [teacherOpen, setTeacherOpen] = useState<Set<string>>(new Set())
   const [stat, setStat] = useState<WordStat>(() => new WordStat())
+  /** 寵物島的夥伴（寵物上戰場，2026-12-24）。進遊戲讀一次，每次開打前再讀一次 */
+  const [pets, setPets] = useState<OwnedPet[]>([])
   const [playing, setPlaying] = useState<Playing | null>(null)
   const [result, setResult] = useState<
     { r: SessionResult; coins: number; exp: number; unlocked: string[]; raid?: RaidResult & { bossId: string }; time?: Character['time'] } | null>(null)
@@ -255,6 +258,12 @@ export function App() {
     setRoomId(null); setBlocked(null)
     setScreen('login')
   }, [])
+
+  // 回到選關地圖就重讀寵物：剛在寵物島孵出、長大的夥伴，下一關就帶得上場
+  useEffect(() => {
+    if (screen !== 'select' || !student) return
+    void repo.guardianPets().then(setPets).catch(() => {})
+  }, [screen, student?.id])
 
   const startLevel = useCallback((level: LevelData): Session | null => {
     if (!student) return null
@@ -862,6 +871,8 @@ export function App() {
           items={playing.live ? {} : character.items}
           opponent={playing.opponent}
           raid={playing.raid}
+          // 寵物只上單人守塔：團戰、對戰是多人同步的，先不放（評估文件一之二）
+          pets={playing.game === towerDefense && !playing.raid && !playing.opponent ? pets : undefined}
           nextQuestion={nextQuestion}
           onFinish={(o) => void finish(o)}
           onLeave={() => void leave()}

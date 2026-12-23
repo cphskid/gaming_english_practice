@@ -17,6 +17,7 @@
  *   node tools/test/job-balance.mjs          兩個職業跑完十四關
  *   node tools/test/job-balance.mjs --tune   掃描倍率，找門檻最接近的組合
  *   node tools/test/job-balance.mjs --hero   英雄守城讓十四關變簡單多少
+ *   node tools/test/job-balance.mjs --pets   寵物上戰場第一批（成年 3 級、最強的情況）讓門檻降多少
  *   加 --no-hero                             把英雄守城關掉再量
  */
 import { execFileSync } from 'node:child_process'
@@ -34,6 +35,7 @@ function loadData() {
     export { LEVELS } from '@/data/levels'
     export { JOB_EFFECT } from '@/data/jobs'
     export { TOWERS, CRYSTAL, FOCUS_STEP, FOCUS_MAX, SOLDIER_SLOW, HERO } from '@/data/towers'
+    export { PETS } from '@/data/pets'
   `)
   const out = join(dir, 'data.mjs')
   execFileSync(join(ROOT, 'node_modules/.bin/esbuild'), [
@@ -43,7 +45,11 @@ function loadData() {
   return import(out)
 }
 
-const { LEVELS, JOB_EFFECT, TOWERS, CRYSTAL, FOCUS_STEP, FOCUS_MAX, HERO } = await loadData()
+const { LEVELS, JOB_EFFECT, TOWERS, CRYSTAL, FOCUS_STEP, FOCUS_MAX, HERO, PETS } = await loadData()
+/** 帶哪一隻寵物（--pets 用）。null＝不帶。一律算成年 3 級＝最強的情況 */
+let petOn = null
+const PET_LV = 3
+const pv = (a) => (a ? a[PET_LV - 1] : 0)
 
 /** 英雄守城要不要算進去。遊戲裡一直都在，關掉只是為了看它讓難度差多少。 */
 let heroOn = !process.argv.includes('--no-hero')
@@ -133,6 +139,40 @@ function simulate(level, jobKey, { rate, acc, seed }) {
   const period = 60 / rate
   let t = 0
 
+  // 寵物（engine.ts 的寵物區塊）：塔蓋完、水晶夠就派出，擺在罩到最多路的點
+  const pet = petOn ? { spec: PETS[petOn], placed: false, x: 0, y: 0, path: 0, dist: 0, hp: 0, respawn: 0 } : null
+  const placePet = () => {
+    if (!pet || pet.placed || crystals < pet.spec.cost) return
+    const sp = pet.spec
+    if (sp.role === 'guard') {
+      // 熊：擺在第一座塔打得到的路段最前面（大家會這樣擺）
+      const tw = layout.slots[towers[0]?.slot ?? order[0]]
+      let best = null
+      paths.forEach((pts, pi) => {
+        for (let d = 0; d < pathLen[pi]; d += 6) {
+          const q = pointAt(pts, d)
+          if (q.x < ENTER_X + 30) continue
+          if (Math.hypot(tw.x - q.x, tw.y - 20 - (q.y - 22)) <= TOWERS.archery.range && (!best || d < best.dist)) best = { path: pi, dist: d, x: q.x, y: q.y }
+        }
+      })
+      if (!best) return
+      Object.assign(pet, best, { hp: pv(sp.hp) })
+    } else if (sp.role === 'air' || sp.role === 'fire') {
+      const r = pv(sp.range)
+      const pts = paths.flatMap((p, pi) => Array.from({ length: Math.ceil(pathLen[pi] / 20) }, (_, k) => pointAt(p, k * 20)))
+      let best = null
+      for (let x = 40; x < 960; x += 20) for (let y = 80; y < 560; y += 20) {
+        if (pts.some((q) => Math.hypot(q.x - x, q.y - y) < 34)) continue
+        if (layout.slots.some((q) => Math.hypot(q.x - x, q.y - 16 - y) < 40)) continue
+        const c = pts.reduce((n, q) => n + (Math.hypot(x - q.x, y - 30 - (q.y - 22)) <= r ? 1 : 0), 0)
+        if (!best || c > best.c) best = { c, x, y }
+      }
+      if (!best) return
+      pet.x = best.x; pet.y = best.y
+    }
+    crystals -= sp.cost
+    pet.placed = true
+  }
   const build = () => {
     // 有錢就蓋，照涵蓋度排序。軍營先不蓋——兩個職業都不蓋才公平，
     // 而且軍營影響的是時間不是傷害分配，放進來只會蓋掉職業的差別。
@@ -142,6 +182,8 @@ function simulate(level, jobKey, { rate, acc, seed }) {
       crystals -= TOWERS.archery.cost
       towers.push({ slot })
     }
+    // 先把塔蓋滿，剩下的水晶才派寵物（孩子大多這樣；先派寵物會拖到第二座塔，反而更難）
+    placePet()
   }
 
   const spawnNext = (headStart = 0) => {
@@ -186,14 +228,25 @@ function simulate(level, jobKey, { rate, acc, seed }) {
       if (Math.hypot(s.x - e.x, s.y - 20 - (e.y - 22)) > TOWERS.archery.range) continue
       hits++; base += TOWERS.archery.damage
     }
+    let petDmg = 0
+    if (pet?.placed && (pet.spec.role === 'air' || pet.spec.role === 'fire') &&
+      Math.hypot(pet.x - e.x, pet.y - 30 - (e.y - 22)) <= pv(pet.spec.range)) { petDmg = pv(pet.spec.damage); base += petDmg }
     // 英雄守城：engine.ts 的 heroReaches()，只補箭塔罩不到的空隙
-    if (heroOn && !hits && heroReaches(e)) { hits++; base += HERO.damage }
-    if (!hits) return
-    const mult = 1 + FOCUS_STEP * Math.min(FOCUS_MAX, hits - 1)
+    if (heroOn && !hits && !petDmg && heroReaches(e)) { hits++; base += HERO.damage }
+    if (!hits && !petDmg) return
+    const mult = 1 + FOCUS_STEP * Math.min(FOCUS_MAX, Math.max(0, hits - 1))
     const total = Math.round(base * mult)
     const dead = []
     e.hp -= Math.max(1, Math.round(total * job.focus * (e.boss ? job.bossBonus : 1)))
     if (e.hp <= 0) dead.push(e)
+    if (petDmg && pet.spec.role === 'fire') {
+      const dmg = Math.max(1, Math.round(total * (pet.spec.lineShare ?? 0.5)))
+      for (const o of enemies) {
+        if (o === e || !o.entered || dead.includes(o) || o.path !== e.path || Math.abs(o.dist - e.dist) > (pet.spec.line ?? 90)) continue
+        o.hp -= dmg
+        if (o.hp <= 0) dead.push(o)
+      }
+    }
     if (job.splash > 0 && job.splashShare > 0) {
       const near = enemies
         .filter((o) => o !== e && o.entered)
@@ -231,8 +284,15 @@ function simulate(level, jobKey, { rate, acc, seed }) {
       }
     }
 
+    const guard = pet?.placed && pet.spec.role === 'guard' ? pet : null
+    if (guard && guard.hp <= 0 && (guard.respawn += DT) > (guard.spec.respawn ?? 6)) { guard.hp = pv(guard.spec.hp); guard.respawn = 0 }
     for (const e of [...enemies]) {
-      e.dist += e.speed * DT
+      let held = 1
+      if (guard && guard.hp > 0 && guard.path === e.path) {
+        const gap = guard.dist - e.dist
+        if (gap >= -4 && gap < TOWERS.barracks.blockRadius) { held = pv(guard.spec.slow); guard.hp -= DT * 9 }
+      }
+      e.dist += e.speed * held * DT
       const p = pointAt(paths[e.path], e.dist)
       e.x = p.x; e.y = p.y
       if (!e.entered && e.x > ENTER_X) e.entered = true
@@ -273,6 +333,7 @@ function simulate(level, jobKey, { rate, acc, seed }) {
       if (wave >= rules.waves.length) return { win: true, hp, waves: wave, asked, correct }
       wave++
       crystals += CRYSTAL.perWave
+      if (pet?.placed && pet.spec.role === 'supply') crystals += pv(pet.spec.dig)
       target = null
       build()
       startWave()
@@ -377,6 +438,27 @@ function heroReport() {
   console.log(`\n平均差 ${mean(d).toFixed(2)} 題／分，最多 ${Math.min(...d)}`)
 }
 
-if (process.argv.includes('--hero')) heroReport()
+/** 寵物上戰場：每一隻（3 級）讓每關門檻降多少。目標：平均降 0～0.5、單關最多 1～2 */
+function petReport() {
+  petOn = null
+  const base = thresholds('plain')
+  const kinds = Object.keys(PETS).filter((k) => PETS[k].role !== 'learn' && (!process.env.PET_KINDS || process.env.PET_KINDS.split(',').includes(k)))
+  const rows = {}
+  for (const k of kinds) { petOn = k; rows[k] = thresholds('plain') }
+  petOn = null
+  console.log('寵物上戰場（成年 3 級）對通關門檻的影響，單位：每分鐘答對幾題；學習型（祝福）不改戰鬥數值，不列\n')
+  console.log('關卡                沒寵物' + kinds.map((k) => PETS[k].skill.padStart(7, '　')).join(''))
+  LEVELS.forEach((lv, i) => {
+    const name = (`${lv.no}. ${lv.name}${lv.isBoss ? ' 👑' : ''}`).padEnd(18, ' ')
+    console.log(name + String(base[i]).padStart(6) + kinds.map((k) => String(rows[k][i] - base[i]).padStart(8)).join(''))
+  })
+  for (const k of kinds) {
+    const d = rows[k].map((x, i) => x - base[i]).slice(1)
+    console.log(`${k.padEnd(9)} 平均 ${mean(d).toFixed(2)}  最多 ${Math.min(...d)}`)
+  }
+}
+
+if (process.argv.includes('--pets')) petReport()
+else if (process.argv.includes('--hero')) heroReport()
 else if (process.argv.includes('--tune')) tune()
 else process.exit(report() ? 0 : 1)
