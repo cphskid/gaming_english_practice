@@ -1,4 +1,5 @@
 import { newCharacter, studentId } from '@/core/character'
+import { campFromEvents, type CampRow } from '@/core/camp'
 import { buy, consume, count } from '@/core/inventory'
 import { firstClearBonus, levelFromExp, mergeProgress, starsFor } from '@/core/progress'
 import { LEVELS } from '@/data/levels'
@@ -413,6 +414,14 @@ export class LocalRepository implements Repository {
   async loadWordStats(id: string): Promise<WordStatEntry[]> {
     // 本地就是把事件跑一遍，沒有快取——資料量小，不值得多存一份會走鐘的東西
     return WordStat.from(read<AnswerEvent[]>(k.events(id), [])).entries()
+  }
+
+  async campState(id: string): Promise<CampRow[]> {
+    return campFromEvents(read<AnswerEvent[]>(k.events(id), []))
+  }
+
+  async campFinish(): Promise<{ coins: number }> {
+    return { coins: 0 } // 本機版沒有樂園時光幣
   }
 
   async loadClassEvents(classCode: string): Promise<AnswerEvent[]> {

@@ -78,7 +78,7 @@ const pic = (k: string) => `${base}td-park/p-${k}.webp`.replace(/([^:])\/{2,}/g,
 
 export function LevelSelect({
   student, character, progress, teacherOpen, rooms,
-  onPlay, onRoom, onRooms, onVersus, onSettings, onShop, onCharacter, onBoard, onProfile,
+  onPlay, onRoom, onRooms, onVersus, onCamp, onSettings, onShop, onCharacter, onBoard, onProfile,
 }: {
   student: Student
   character: Character
@@ -93,6 +93,8 @@ export function LevelSelect({
   onRooms: () => void
   onSettings: () => void
   onShop: () => void
+  /** 錯字訓練營（2026-12-23） */
+  onCamp: () => void
   onCharacter: () => void
   onBoard: () => void
   onVersus: () => void
@@ -333,6 +335,7 @@ export function LevelSelect({
         <button onClick={onCharacter}><img src={pic('btn-hero')} alt="" /><b>英雄營</b>
           {park && <small className="wm-sub">職業・軍團</small>}</button>
         {park && <button onClick={onShop}><img src={pic('btn-shop')} alt="" /><b>道具店</b></button>}
+        <button onClick={onCamp}><img src={import.meta.env.BASE_URL + 'camp/btn-camp.webp'} alt="" /><b>訓練營</b></button>
         <button onClick={onVersus}><img src={pic('btn-vs')} alt="" /><b>對戰</b></button>
         <button onClick={onRooms}><img src={pic('btn-raid')} alt="" /><b>魔王團戰</b></button>
         {/* 手機才有：商店、排行、徽章收在這裡（不是樂園模式時） */}
