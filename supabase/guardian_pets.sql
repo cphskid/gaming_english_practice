@@ -9,7 +9,10 @@ begin
   execute $q$
     select coalesce(jsonb_agg(jsonb_build_object(
              'id', p.id, 'species', p.species, 'name', p.name,
-             'stage', public.park_pet_stage(p.xp), 'resting', coalesce(p.resting, false))
+             'stage', public.park_pet_stage(p.xp), 'resting', coalesce(p.resting, false),
+             -- 點心加成（12/25 Chuck：選夥伴要看得到有沒有點心加成）：還沒過期才給
+             'buff', case when p.buff_until > now() then p.buff end,
+             'buffUntil', case when p.buff_until > now() then p.buff_until end)
            order by p.active desc, p.xp desc), '[]'::jsonb)
       from public.park_pets p where p.student_id = $1 $q$
   into v using v_me;

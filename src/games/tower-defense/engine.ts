@@ -14,7 +14,7 @@ import { legionById } from '@/data/legions'
 import { createHero } from '../hero'
 import { towerKey, unitAnchor, unitKey } from '../legion-art'
 import { fx } from '@/core/fx'
-import { LUMI, PETS, type PetSpec } from '@/data/pets'
+import { BUFF_NAME, LUMI, PETS, ROLE_DESC, ROLE_NAME, ROLE_ORDER, SNACK, type PetSpec } from '@/data/pets'
 import { DECOR, PARK_FALLBACK, mapFlipped, mapUrl, PARK_TERRAIN_KEYS, SPRITES, buildParkTerrain, drawFrame } from './park'
 
 const W = 1088
@@ -95,6 +95,9 @@ interface Enemy {
   child: boolean
   /** 小獨角獸的彩虹祝福：這一題這隻是錯的、變暗點不下去 */
   dim?: boolean
+  /** 寵物控場：小貓撲住（定住幾秒）、枯葉蝶迷路（往回走幾秒） */
+  stun?: number
+  lost?: number
   /** 打擊感（2026-12-17）：被打中閃白還剩幾秒；被打退（只動畫面，不改路上位置）還剩幾秒、往哪退 */
   hitF?: number
   kb?: number
@@ -500,14 +503,14 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
    * 卡在暫停狀態就 resume。
    */
   let speakSeq = 0
-  function speak(t: string) {
+  function speak(t: string, rate = 0.85) {
     if (!('speechSynthesis' in window)) return
     const my = ++speakSeq
     const go = () => {
       if (my !== speakSeq) return
       try {
         const u = new SpeechSynthesisUtterance(t)
-        u.lang = 'en-US'; u.rate = 0.85
+        u.lang = 'en-US'; u.rate = rate
         speechSynthesis.speak(u)
         if (speechSynthesis.paused) speechSynthesis.resume()
       } catch { /* 念不出來就算了 */ }
@@ -539,30 +542,39 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     return ctx.nextQuestion(skill)?.word ?? null
   }
 
-  // ---------------------------------------------------------------- 寵物上戰場（2026-12-24，data/pets.ts）
+  // ---------------------------------------------------------------- 寵物上戰場（2026-12-24／25，data/pets.ts）
   /**
-   * 一場只帶一隻。第一關是新手教學，不放寵物。守衛（黑熊）擺在路上當會爬起來的士兵；
-   * 空中、火力擺在塔位旁邊的空地，答對時跟塔一起打（算進集火）；後勤每波開打挖水晶；
-   * 學習型（小獨角獸、露米）站在城門旁，答對集能量，放「彩虹祝福」讓錯的怪變暗。
+   * 一場只帶一隻，第一關是新手教學不放寵物。17 隻分六種角色（守衛、空中、火力、控場、後勤、學習），
+   * 每隻有自己的出手方式（PetSpec.ability）。站的地方看 home：路上（守衛）、路旁空地、城堡旁（自動站好）。
+   * 打怪、控場、撿水晶都只在答對時發動，跟塔一樣；數值跑過平衡測試（job-balance.mjs --pets）。
+   * 寵物島吃了點心（還沒過期）＝點心加成，這一場能力 ×SNACK。
    */
   const PET_ON = level.no > 1 || !!rules.side
   const petEl = $<HTMLElement>('.td-pet')
   const petPickEl = $<HTMLElement>('.td-petpick')
   const myPets = (ctx.pets ?? []).filter((p) => PETS[p.species])
-  const laterPets = (ctx.pets ?? []).filter((p) => !PETS[p.species])
   const LUMI_FACE = `${import.meta.env.BASE_URL}td-park/p-face-lumi.webp`.replace(/([^:])\/{2,}/g, '$1/')
+  const CASTLE_SPOT = { x: HERO_HOME.x - 64, y: HERO_HOME.y + 8 }
   interface PetNow {
     id: number; species: string; name: string; spec: PetSpec; lv: number
     placed: boolean; x: number; y: number
     act: number; energy: number; bless: number; guard: Soldier | null
-    /** 出手動作：藍鵲俯衝、小火龍噴火、黑熊揮掌、穿山甲挖、獨角獸施法 */
+    /** 出手動作 */
     anim: PetAnim | null; swipeCd: number
+    /** 點心加成：吃了什麼（run/jump/swim/happy），沒有是 null */
+    snack: string | null
+    /** 鼯鼠這一波還能換幾次位置、綠蠵龜這場還能擋幾隻、小狗原本擺的位置、黃金鼠撿到一半的水晶 */
+    glide: number; saves: number; homeDist: number; pickFrac: number
+    /** 小狗正在跑（秒，跑的時候換走路圖） */
+    moveT: number; face: boolean
   }
-  interface PetAnim { kind: 'swoop' | 'breath' | 'swipe' | 'dig' | 'cast'; t: number; dur: number; tx: number; ty: number; hit: boolean }
-  /** 寵物自己的特效粒子：火焰、羽毛、泥土、水晶、彩虹 */
-  interface PetFx { kind: 'flame' | 'feather' | 'dirt' | 'gem' | 'rainbow' | 'claw'; x: number; y: number; vx: number; vy: number; life: number; dur: number; r: number; x1?: number; y1?: number }
+  interface PetAnim { kind: 'swoop' | 'breath' | 'swipe' | 'dig' | 'cast' | 'throw'; t: number; dur: number; tx: number; ty: number; hit: boolean; fx?: string }
+  /** 寵物自己的特效粒子：火焰、羽毛、泥土、水晶、彩虹、爪痕、果子、水花、枯葉、音符 */
+  interface PetFx { kind: 'flame' | 'feather' | 'dirt' | 'gem' | 'rainbow' | 'claw' | 'fruit' | 'drop' | 'leaf' | 'note'; x: number; y: number; vx: number; vy: number; life: number; dur: number; r: number; x1?: number; y1?: number }
   const petFx: PetFx[] = []
   let petTold = false // 開戰時寵物還沒派，只提醒一次
+  let ghostTold = 0 // 領角鴞：這一波提醒過聽音幽靈了沒（記波數）
+  let owlAt = 0 // 領角鴞：什麼時候慢慢再念一次（performance.now()）
   let pet: PetNow | null = null
   let placing = false
   const petIms = new Map<string, HTMLImageElement>()
@@ -576,19 +588,37 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (!im) { im = new Image(); im.src = url; petIms.set(url, im) }
     return im.complete && im.naturalWidth > 0 ? im : null
   }
+  const snackOf = (o: { buff?: string | null; buffUntil?: string | null }) =>
+    o.buff && (!o.buffUntil || Date.parse(o.buffUntil) > Date.now()) ? o.buff : null
+  const snackMins = (o: { buffUntil?: string | null }) =>
+    o.buffUntil ? Math.max(1, Math.round((Date.parse(o.buffUntil) - Date.now()) / 60000)) : 0
+  /** 需要孩子點卡片派出（花水晶擺位置）的寵物；城堡旁、不用水晶的（學習型）開場就站好 */
+  const needsDeploy = (sp: PetSpec) => !(sp.home === 'castle' && sp.cost === 0)
   function choosePet(id: number | null) {
     const o = myPets.find((p) => p.id === id)
+    const base = { placed: false, x: 0, y: 0, act: 0, energy: 0, bless: 0, guard: null, anim: null, swipeCd: 0, glide: 0, saves: 0, homeDist: 0, pickFrac: 0, moveT: 0, face: false }
     pet = o
-      ? { id: o.id, species: o.species, name: o.name, spec: PETS[o.species], lv: o.stage, placed: false, x: 0, y: 0, act: 0, energy: 0, bless: 0, guard: null, anim: null, swipeCd: 0 }
-      : { id: 0, species: 'lumi', name: '露米', spec: LUMI, lv: 1, placed: false, x: 0, y: 0, act: 0, energy: 0, bless: 0, guard: null, anim: null, swipeCd: 0 }
+      ? { ...base, id: o.id, species: o.species, name: o.name, spec: PETS[o.species], lv: o.stage, snack: snackOf(o) }
+      : { ...base, id: 0, species: 'lumi', name: '露米', spec: LUMI, lv: 1, snack: null }
     try { localStorage.setItem('td-pet', String(o?.id ?? 0)) } catch { /* 記不住就算了 */ }
-    if (pet.spec.role === 'learn') placePetAt(HERO_HOME.x - 64, HERO_HOME.y + 8)
-    for (const pose of ['idle', 'cheer', 'jump', 'dig', 'sleep', 'slide', 'angry', 'land']) petIm(pose)
+    if (!needsDeploy(pet.spec)) placePetAt(CASTLE_SPOT.x, CASTLE_SPOT.y)
+    for (const pose of ['idle', 'cheer', 'jump', 'dig', 'sleep', 'slide', 'angry', 'land', 'perch', 'walk1', 'walk2']) petIm(pose)
     syncPet()
   }
-  /** 1～3 級各一個值的那種欄位，照這隻寵物的等級拿 */
-  const lv = (a: number[] | undefined) => (a ? a[Math.min(a.length, pet?.lv ?? 1) - 1] : 0)
+  /**
+   * 1～3 級各一個值的那種欄位，照這隻寵物的等級拿；有點心加成再 ×SNACK。
+   * low＝越小越強的欄位（剩幾成速度、剩幾成時間），加成時除以 SNACK。
+   */
+  const lv = (a: number[] | undefined, low = false) => {
+    if (!a) return 0
+    const v = a[Math.min(a.length, pet?.lv ?? 1) - 1]
+    if (!pet?.snack) return v
+    if (low) return v / SNACK
+    return Number.isInteger(v) && v >= 4 ? Math.round(v * SNACK) : v * SNACK
+  }
   const petRange = () => lv(pet?.spec.range)
+  const ab = () => pet?.spec.ability
+  const inPetRange = (e: Enemy) => !!pet?.placed && Math.hypot(pet.x - e.x, pet.y - 30 - (e.y - 22)) <= petRange()
   function nearestOnPath(x: number, y: number) {
     let best = { d: Infinity, path: 0, dist: 0, x: 0, y: 0 }
     PATHS.forEach((pts, pi) => {
@@ -604,13 +634,15 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (!pet) return false
     const sp = pet.spec
     let guard: Soldier | null = null
-    if (sp.role === 'guard') {
+    if (sp.home === 'castle') { x = CASTLE_SPOT.x; y = CASTLE_SPOT.y }
+    else if (sp.home === 'path') {
       const n = nearestOnPath(x, y)
       if (n.d > 44 || n.x < ENTER_X + 30) { toast(`${pet.name}要擺在路上`); return false }
       x = n.x; y = n.y
-      const hp = lv(sp.hp)
-      guard = { x, y, path: n.path, dist: n.dist, hp, maxHp: hp, lv: pet.lv, respawn: 0, slow: lv(sp.slow) }
-    } else if (sp.role !== 'learn') {
+      const hp = Math.round(lv(sp.hp))
+      guard = { x, y, path: n.path, dist: n.dist, hp, maxHp: hp, lv: pet.lv, respawn: 0, slow: lv(sp.slow, true) }
+      pet.homeDist = n.dist
+    } else {
       if (x < 30 || x > W - 30 || y < 60 || y > H - 10) return false
       if (nearestOnPath(x, y).d < 34) { toast(`${pet.name}要擺在路旁邊的空地，不能擋在路上`); return false }
       if (SLOTS.some((q) => Math.hypot(q.x - x, q.y - 16 - y) < 40)) { toast('那裡是塔位，換旁邊的空地'); return false }
@@ -618,44 +650,125 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (!pet.placed) {
       if (S.crystals < sp.cost) { toast('水晶不夠，還差 ' + (sp.cost - S.crystals) + ' 顆'); return false }
       S.crystals -= sp.cost
+      pet.saves = Math.round(lv(sp.saves))
+    }
+    if (S.phase === 'battle' && pet.placed) {
+      // 鼯鼠開戰中滑翔換位置：滑過去的那一下用俯衝動作
+      pet.glide--
+      pet.anim = { kind: 'swoop', t: 0.42 * 0.8, dur: 0.8, tx: pet.x, ty: pet.y - 26, hit: true }
+      sparkAt(x, y - 20, 8, '200,220,255', 180)
     }
     pet.guard = guard
     pet.x = x; pet.y = y; pet.placed = true; pet.act = 0.8
     placing = false
-    if (sp.role !== 'learn') { ctx.audio.play('tower-build'); S.rings.push({ x, y: y - 10, r: 10, max: 46, life: 0.5, dur: 0.5, color: '#ffe08a' }) }
+    if (needsDeploy(sp)) { ctx.audio.play('tower-build'); S.rings.push({ x, y: y - 10, r: 10, max: 46, life: 0.5, dur: 0.5, color: '#ffe08a' }) }
     syncUI(); syncPet()
     return true
   }
-  /** 答對時寵物這一發：打得到就回傳傷害（集火照算），打不到回傳 0 */
+  /** 答對時寵物這一發（空中、火力）：打得到就回傳傷害，打不到回傳 0 */
   function petShot(e: Enemy): number {
     if (!pet?.placed || (pet.spec.role !== 'air' && pet.spec.role !== 'fire')) return 0
-    if (Math.hypot(pet.x - e.x, pet.y - 30 - (e.y - 22)) > petRange()) return 0
+    if (!inPetRange(e)) return 0
+    const sp = pet.spec
     pet.act = 0.6
-    const air = pet.spec.role === 'air'
-    // 藍鵲飛過去啄一下再飛回來；小火龍原地噴一道火（特效在 petStep／drawPetFx）
-    pet.anim = { kind: air ? 'swoop' : 'breath', t: 0, dur: air ? 0.95 : 0.7, tx: e.x, ty: e.y - 26, hit: false }
-    S.pops.push({ x: e.x - 10, y: e.y - 62, text: pet.spec.skill + '！', color: air ? '#9fd0ff' : '#ffb27a', life: 0.9 })
-    return lv(pet.spec.damage) * (air && e.kind === 'bat' ? pet.spec.batMul ?? 1 : 1)
+    const a = sp.ability
+    // 藍鵲、鼯鼠飛過去啄；石虎撲過去咬；小火龍原地噴火；獼猴丟果子（特效在 petStep／drawPetFx）
+    pet.anim = a === 'breath' ? { kind: 'breath', t: 0, dur: 0.7, tx: e.x, ty: e.y - 26, hit: false }
+      : a === 'throw' ? { kind: 'throw', t: 0, dur: 0.7, tx: e.x, ty: e.y - 26, hit: false }
+      : { kind: 'swoop', t: 0, dur: 0.95, tx: e.x, ty: e.y - 26, hit: false, fx: a === 'strike' ? 'claw' : 'feather' }
+    if (a === 'throw') petFx.push({ kind: 'fruit', x: pet.x, y: pet.y - 40, x1: e.x, y1: e.y - 26, vx: 0, vy: 0, life: 0.32, dur: 0.32, r: 8 })
+    const col = sp.role === 'air' ? '#9fd0ff' : a === 'strike' ? '#ffd27a' : '#ffb27a'
+    S.pops.push({ x: e.x - 10, y: e.y - 62, text: sp.skill + '！', color: col, life: 0.9 })
+    let dmg = lv(sp.damage)
+    if (sp.batMul && e.kind === 'bat') dmg *= sp.batMul
+    if (sp.bossMul && e.boss) dmg *= sp.bossMul
+    return dmg
   }
-  /** 小火龍：同一條路前後的怪一起燒 */
+  /** 打完之後的連帶傷害：小火龍同一條路一起燒、獼猴的果子濺到旁邊 */
   function petBurn(e: Enemy, total: number, dead: Set<Enemy>) {
-    if (pet?.spec.role !== 'fire') return
-    const dmg = Math.max(1, Math.round(total * (pet.spec.lineShare ?? 0.5)))
-    let n = 0
-    for (const o of S.enemies) {
-      if (o === e || !o.entered || dead.has(o) || o.path !== e.path || Math.abs(o.dist - e.dist) > (pet.spec.line ?? 90)) continue
-      o.hp -= dmg; o.shake = 0.25; o.hitF = 0.08; n++
-      sparkAt(o.x, o.y - 24, 4, '255,140,60', 200)
-      S.pops.push({ x: o.x + 14, y: o.y - 34, text: '-' + dmg, color: '#ffb27a', life: 0.8 })
-      if (o.hp <= 0) dead.add(o)
+    const a = ab()
+    if (a === 'breath') {
+      const dmg = Math.max(1, Math.round(total * (pet!.spec.lineShare ?? 0.5)))
+      let n = 0
+      for (const o of S.enemies) {
+        if (o === e || !o.entered || dead.has(o) || o.path !== e.path || Math.abs(o.dist - e.dist) > (pet!.spec.line ?? 90)) continue
+        o.hp -= dmg; o.shake = 0.25; o.hitF = 0.08; n++
+        sparkAt(o.x, o.y - 24, 4, '255,140,60', 200)
+        S.pops.push({ x: o.x + 14, y: o.y - 34, text: '-' + dmg, color: '#ffb27a', life: 0.8 })
+        if (o.hp <= 0) dead.add(o)
+      }
+      if (n) S.rings.push({ x: e.x, y: e.y - 20, r: 14, max: pet!.spec.line ?? 90, life: 0.45, dur: 0.45, color: '#ff9a4a' })
+    } else if (a === 'throw') {
+      const sp = pet!.spec
+      const dmg = Math.max(1, Math.round(total * (sp.splashShare ?? 0.5)))
+      const near = S.enemies
+        .filter((o) => o !== e && o.entered && !dead.has(o) && Math.hypot(o.x - e.x, o.y - e.y) <= (sp.splash ?? 60))
+        .sort((p, q) => Math.hypot(p.x - e.x, p.y - e.y) - Math.hypot(q.x - e.x, q.y - e.y))
+        .slice(0, sp.splashMax ?? 2)
+      for (const o of near) {
+        o.hp -= dmg; o.shake = 0.25; o.hitF = 0.08
+        sparkAt(o.x, o.y - 24, 5, '255,190,80', 200)
+        S.pops.push({ x: o.x + 14, y: o.y - 34, text: '-' + dmg, color: '#ffd08a', life: 0.8 })
+        if (o.hp <= 0) dead.add(o)
+      }
+      S.rings.push({ x: e.x, y: e.y - 20, r: 10, max: sp.splash ?? 60, life: 0.4, dur: 0.4, color: '#ffc46b' })
     }
-    if (n) S.rings.push({ x: e.x, y: e.y - 20, r: 14, max: pet.spec.line ?? 90, life: 0.45, dur: 0.45, color: '#ff9a4a' })
+  }
+  /**
+   * 答對、齊射之後：控場寵物對打到的那隻出手（滑倒、迷路、定住），梅花鹿把擋住的怪頂回去，
+   * 黃金鼠多撿水晶。e 已經被打倒的話控場就不用了。
+   */
+  function petAfterCorrect(e: Enemy) {
+    if (!pet?.placed) return
+    const sp = pet.spec, a = sp.ability
+    const alive = S.enemies.includes(e) && e.hp > 0
+    if (sp.role === 'control' && alive && inPetRange(e)) {
+      const secs = lv(sp.secs)
+      pet.act = 0.6
+      if (a === 'slip') {
+        e.chill = Math.max(e.chill, secs); e.chillF = Math.min(e.chillF < 1 && e.chill > 0 ? e.chillF : 1, lv(sp.chillF, true))
+        pet.anim = { kind: 'throw', t: 0, dur: 0.7, tx: e.x, ty: e.y - 26, hit: false, fx: 'drop' }
+        S.pops.push({ x: e.x - 10, y: e.y - 62, text: '滑倒了！', color: '#8fd8ff', life: 0.9 })
+      } else if (a === 'lost') {
+        e.lost = Math.max(e.lost ?? 0, secs)
+        pet.anim = { kind: 'cast', t: 0, dur: 0.7, tx: e.x, ty: e.y - 26, hit: false, fx: 'leaf' }
+        S.pops.push({ x: e.x - 10, y: e.y - 62, text: '迷路了？', color: '#e0b46a', life: 1 })
+      } else if (a === 'pounce') {
+        e.stun = Math.max(e.stun ?? 0, secs)
+        pet.anim = { kind: 'swoop', t: 0, dur: 0.95, tx: e.x, ty: e.y - 26, hit: false, fx: 'claw' }
+        S.pops.push({ x: e.x - 10, y: e.y - 62, text: '撲住了！', color: '#ffd9a0', life: 0.9 })
+      }
+    }
+    if (a === 'push' && pet.guard && pet.guard.hp > 0) {
+      // 梅花鹿：擋住的那隻（沒有就這條路上離牠最近、在牠前面一點的）頂回去
+      const g = pet.guard
+      const o = petHolding ?? S.enemies.find((x) => x.path === g.path && x.entered && g.dist - x.dist >= -4 && g.dist - x.dist < 60)
+      if (o) {
+        o.dist = Math.max(0, o.dist - lv(sp.push)); o.shake = 0.3; o.hitF = 0.08
+        pet.anim = { kind: 'swipe', t: 0, dur: 0.45, tx: o.x, ty: o.y - 26, hit: false }
+        S.pops.push({ x: o.x - 10, y: o.y - 62, text: '頂回去！', color: '#ffe08a', life: 0.9 })
+        sparkAt(o.x, o.y - 24, 6, '255,230,160', 220)
+      }
+    }
+    if (a === 'pick') {
+      pet.pickFrac += lv(sp.pick)
+      const n = Math.floor(pet.pickFrac)
+      if (n > 0) {
+        pet.pickFrac -= n
+        pet.act = 0.6
+        S.crystals += n
+        petFx.push({ kind: 'gem', x: e.x, y: e.y - 40, vx: (pet.x - e.x) * 1.6, vy: (pet.y - 40 - e.y) * 1.6 - 120, life: 0.6, dur: 0.6, r: 6 })
+        S.pops.push({ x: pet.x + 10, y: pet.y - 64, text: '+' + n, icon: 'crystal', color: '#8fd8ff', life: 0.9 })
+        syncUI()
+      }
+    }
   }
   function petCast() {
-    if (!pet?.placed || pet.spec.role !== 'learn') return
-    if (S.phase !== 'battle') return toast(`開戰後答對 ${lv(pet.spec.need)} 題，就能放${pet.spec.skill}`)
+    if (!pet?.placed || pet.spec.ability !== 'bless') return
+    if (S.phase !== 'battle') return toast(`開戰後答對 ${lv(pet.spec.need, true) | 0} 題，就能放${pet.spec.skill}`)
+    const need = Math.max(1, Math.round(lv(pet.spec.need, true)))
     if (pet.bless > 0) return toast(`${pet.spec.skill}還有 ${pet.bless} 題`)
-    if (pet.energy < lv(pet.spec.need)) return toast(`再答對 ${lv(pet.spec.need) - pet.energy} 題就能放${pet.spec.skill}`)
+    if (pet.energy < need) return toast(`再答對 ${need - pet.energy} 題就能放${pet.spec.skill}`)
     pet.energy = 0; pet.bless = pet.spec.blessN ?? 3; pet.act = 1
     ctx.audio.play('answer-correct')
     S.rings.push({ x: pet.x, y: pet.y - 30, r: 10, max: 90, life: 0.8, dur: 0.8, color: '#ffb3f0' })
@@ -663,9 +776,12 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (S.target) blessNow() // 正在問的這一題馬上就有
     syncPet()
   }
-  /** 新的一題：祝福還有的話，挑一隻錯的怪變暗 */
+  const blessNeed = () => Math.max(1, Math.round(lv(pet?.spec.need, true)))
+  /** 新的一題：祝福還有的話，挑一隻錯的怪變暗；領角鴞排好慢慢再念的時間 */
   function blessNow() {
     for (const e of S.enemies) e.dim = false
+    owlAt = 0
+    if (pet?.placed && pet.spec.ability === 'echo' && listening(S.target)) owlAt = performance.now() + 1700
     if (!pet || pet.bless <= 0 || !S.target) return
     const wrong = S.enemies.filter((e) => e.entered && e !== S.target)
     if (wrong.length < 2) return // 只剩一隻錯的就不幫，不然等於直接給答案
@@ -676,46 +792,106 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     petFx.push({ kind: 'rainbow', x: pet.x, y: pet.y - 40, x1: d.x, y1: d.y - 30, vx: 0, vy: 0, life: 0.9, dur: 0.9, r: 0 })
     syncPet()
   }
+  /** 領角鴞：聽音題問出來 1.7 秒後慢慢再念一次；聽音幽靈進場先叫一聲 */
+  function owlStep() {
+    if (!pet?.placed || pet.spec.ability !== 'echo') return
+    if (owlAt && performance.now() >= owlAt) {
+      owlAt = 0
+      if (listening(S.target) && !paused) {
+        speak(S.target!.word.word, 0.55)
+        pet.act = 0.8
+        pet.anim = { kind: 'cast', t: 0, dur: 0.7, tx: pet.x, ty: pet.y - 60, hit: false, fx: 'note' }
+        S.pops.push({ x: pet.x, y: pet.y - 74, text: '嗚～慢慢念', color: '#e8d6ff', life: 1.2 })
+      }
+    }
+    if (ghostTold !== S.wave && S.enemies.some((e) => e.kind === 'ghost' && e.entered)) {
+      ghostTold = S.wave
+      pet.act = 0.8
+      S.pops.push({ x: pet.x, y: pet.y - 74, text: '咕咕！聽音幽靈來了', color: '#e8d6ff', life: 1.6 })
+      toast('領角鴞：聽音幽靈來了，注意聽！我會再慢慢念一次')
+    }
+  }
+  /** 小蟻公主：軍營士兵倒下後多久站起來（剩幾成時間） */
+  const petHeal = () => (pet?.placed && pet.spec.ability === 'heal' ? lv(pet.spec.heal, true) : 1)
+  /** 綠蠵龜：怪走到城門，這場還能擋就擋下來（籠子不算） */
+  function petShell(e: Enemy): boolean {
+    if (!pet?.placed || pet.spec.ability !== 'shell' || pet.saves <= 0 || e.kind === 'cage') return false
+    pet.saves--
+    pet.act = 1
+    pet.anim = { kind: 'cast', t: 0, dur: 0.7, tx: e.x, ty: e.y - 26, hit: false }
+    S.rings.push({ x: pet.x, y: pet.y - 24, r: 12, max: 70, life: 0.6, dur: 0.6, color: '#7fe0b0' })
+    S.pops.push({ x: layout.castle.x - 40, y: layout.castle.y - 70, text: '龜殼擋下來了！', color: '#9ff0c8', life: 1.3 })
+    shakeCam(3, 0.12)
+    ctx.audio.play('enemy-hit')
+    syncPet()
+    return true
+  }
   function syncPet() {
     petEl.hidden = !PET_ON || !pet || S.phase === 'done'
     if (petEl.hidden || !pet) return
     const sp = pet.spec
-    const need = lv(sp.need)
+    const need = blessNeed()
     let sub: string
-    if (sp.role === 'learn') sub = pet.bless > 0 ? `祝福中，還有 ${pet.bless} 題` : pet.energy >= need ? '能量滿了！點我' : `${sp.skill} ${pet.energy}/${need}`
+    if (sp.ability === 'bless') sub = pet.bless > 0 ? `祝福中，還有 ${pet.bless} 題` : pet.energy >= need ? '能量滿了！點我' : `${sp.skill} ${pet.energy}/${need}`
+    else if (!needsDeploy(sp)) sub = sp.skill
     else if (!pet.placed) sub = placing ? '點地圖上發亮的地方・再點我取消' : S.phase === 'build' ? `點我派出 ${iconImg('crystal', 13)}${sp.cost}` : '下一波備戰時派出'
-    else sub = S.phase === 'build' ? '點我換位置' : sp.skill
-    const full = sp.role === 'learn' && pet.energy >= need && pet.bless <= 0
-    const ready = S.phase === 'build' && !pet.placed && !placing && sp.role !== 'learn' && S.towers.length > 0
-    petEl.className = 'td-pet' + (placing ? ' placing' : '') + (full ? ' full' : '') + (ready ? ' ready' : '')
-    petEl.innerHTML = `<button class="td-pet-go" aria-label="${pet.name}"><img src="${petUrl(pet.species, pet.lv, 'idle')}" alt=""><span><b>${pet.name}</b><small>${sub}</small>`
-      + (sp.role === 'learn' ? `<i class="td-pet-bar"><u style="width:${Math.min(100, (pet.energy / need) * 100)}%"></u></i>` : '')
+    else if (sp.ability === 'shell') sub = `${sp.skill}・還能擋 ${pet.saves} 隻`
+    else if (S.phase === 'build') sub = sp.home === 'castle' ? sp.skill : '點我換位置'
+    else if (sp.ability === 'glide') sub = placing ? '點空地滑翔過去・再點我取消' : pet.glide > 0 ? '點我滑翔換位置' : sp.skill
+    else sub = sp.skill
+    const full = sp.ability === 'bless' && pet.energy >= need && pet.bless <= 0
+    const ready = S.phase === 'build' && !pet.placed && !placing && needsDeploy(sp) && S.towers.length > 0
+    petEl.className = 'td-pet' + (placing ? ' placing' : '') + (full ? ' full' : '') + (ready ? ' ready' : '') + (pet.snack ? ' snack' : '')
+    petEl.innerHTML = `<button class="td-pet-go" aria-label="${pet.name}"><img src="${petUrl(pet.species, pet.lv, 'idle')}" alt=""><span><b>${pet.name}${pet.snack ? ' <em class="td-pet-snack">🍰加成</em>' : ''}</b><small>${sub}</small>`
+      + (sp.ability === 'bless' ? `<i class="td-pet-bar"><u style="width:${Math.min(100, (pet.energy / need) * 100)}%"></u></i>` : '')
       + `</span></button>`
       + (ready ? `<i class="td-pet-tip">點我派${pet.name}上場！</i>` : '')
-      + (S.phase === 'build' && S.wave === 1 && (myPets.length || laterPets.length) ? '<button class="td-pet-sw">換夥伴</button>' : '')
+      + (S.phase === 'build' && S.wave === 1 && myPets.length ? '<button class="td-pet-sw">換夥伴</button>' : '')
     if (PARK) syncGuide()
   }
+  /** 換夥伴：照六種角色分類，每隻寫出本事、等級、要幾顆水晶、有沒有點心加成 */
   function openPetPick() {
     const stageName = ['', '幼年', '少年', '成年']
-    const row = (id: number, name: string, face: string, sub: string, ok: boolean) =>
-      `<button class="td-pp${ok ? '' : ' off'}${pet?.id === id ? ' on' : ''}" data-id="${id}" ${ok ? '' : 'disabled'}><img src="${face}" alt=""><b>${name}</b><small>${sub}</small></button>`
-    petPickEl.innerHTML = `<div class="td-pp-box"><b class="td-pp-h">帶誰上場？（一場一隻）</b><div class="td-pp-list">`
-      + myPets.map((p) => row(p.id, p.name, petUrl(p.species, p.stage, 'idle'),
-        `${PETS[p.species].skill}・${stageName[p.stage]} ${p.stage} 級`, true)).join('')
-      + row(0, '露米', LUMI_FACE, `${LUMI.skill}・不用水晶`, true)
-      + laterPets.map((p) => row(p.id, p.name, petUrl(p.species, p.stage, 'idle'), '下一批才會上戰場', false)).join('')
-      + `</div><button class="td-pp-x">關閉</button></div>`
+    const row = (id: number, name: string, face: string, sp: PetSpec, stage: number, snack: string | null, mins: number) =>
+      `<button class="td-pp${pet?.id === id ? ' on' : ''}${snack ? ' snack' : ''}" data-id="${id}"><img src="${face}" alt="">`
+      + `<b>${name}<small class="td-pp-lv">${stage ? `${sp.name === name ? '' : sp.name + '・'}${stageName[stage]} ${stage} 級` : '代打'}</small></b>`
+      + `<i class="td-pp-skill">${sp.skill}${needsDeploy(sp) ? `<span>${iconImg('crystal', 12)}${sp.cost}</span>` : '<span>不用水晶</span>'}</i>`
+      + `<small class="td-pp-desc">${sp.desc}</small>`
+      + (snack ? `<em class="td-pp-snack">🍰 點心加成：${BUFF_NAME[snack] ?? '吃過點心'}，能力強 ${Math.round((SNACK - 1) * 100)}%（還有 ${mins} 分鐘）</em>` : '')
+      + `</button>`
+    const groups = ROLE_ORDER.map((role) => {
+      const list = myPets.filter((p) => PETS[p.species].role === role)
+        .map((p) => row(p.id, p.name, petUrl(p.species, p.stage, 'idle'), PETS[p.species], p.stage, snackOf(p), snackMins(p)))
+      if (role === 'learn') list.push(row(0, '露米', LUMI_FACE, LUMI, 0, null, 0))
+      if (!list.length) return ''
+      return `<div class="td-pp-group"><b class="td-pp-role">${ROLE_NAME[role]}<small>${ROLE_DESC[role]}</small></b><div class="td-pp-list">${list.join('')}</div></div>`
+    }).join('')
+    petPickEl.innerHTML = `<div class="td-pp-box"><b class="td-pp-h">帶誰上場？（一場一隻）</b>${groups}`
+      + `<p class="td-pp-note">寵物島長大，戰場能力就變強；在寵物島吃了點心，這段時間上場還有點心加成。</p>`
+      + `<button class="td-pp-x">關閉</button></div>`
     petPickEl.hidden = false
   }
   petEl.addEventListener('click', (ev) => {
     ev.stopPropagation(); ctx.audio.unlock()
     if ((ev.target as HTMLElement).closest('.td-pet-sw')) { ctx.audio.play('ui-tap'); return openPetPick() }
     if (!pet) return
-    if (pet.spec.role === 'learn') return petCast()
-    if (S.phase !== 'build') return toast(pet.placed ? `${pet.name}正在幫忙：${pet.spec.desc}` : `開戰中不能派，這一波打完、備戰時再點我`)
-    if (!pet.placed && S.crystals < pet.spec.cost) return toast(`派${pet.name}要 ${pet.spec.cost} 顆水晶，還差 ${pet.spec.cost - S.crystals} 顆`)
+    const sp = pet.spec
+    if (sp.ability === 'bless') return petCast()
+    if (!needsDeploy(sp)) return toast(`${pet.name}：${sp.desc}`)
+    if (S.phase !== 'build') {
+      if (pet.placed && sp.ability === 'glide' && pet.glide > 0) {
+        placing = !placing
+        if (placing) toast(`點一下路旁的空地，${pet.name}會滑翔過去（這一波還能 ${pet.glide} 次）`)
+        ctx.audio.play('ui-tap')
+        return syncPet()
+      }
+      return toast(pet.placed ? `${pet.name}正在幫忙：${sp.desc}` : `開戰中不能派，這一波打完、備戰時再點我`)
+    }
+    if (!pet.placed && S.crystals < sp.cost) return toast(`派${pet.name}要 ${sp.cost} 顆水晶，還差 ${sp.cost - S.crystals} 顆`)
+    // 綠蠵龜站城堡前，點卡片直接派上去
+    if (sp.home === 'castle') { if (!pet.placed) placePetAt(CASTLE_SPOT.x, CASTLE_SPOT.y); return }
     placing = !placing
-    if (placing) { closeRing(); toast(pet.spec.role === 'guard' ? `點一下路上，把${pet.name}擺在那裡` : `點一下路旁的空地，把${pet.name}擺在那裡`) }
+    if (placing) { closeRing(); toast(sp.home === 'path' ? `點一下路上，把${pet.name}擺在那裡` : `點一下路旁的空地，把${pet.name}擺在那裡`) }
     ctx.audio.play('ui-tap')
     syncPet()
   })
@@ -725,7 +901,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('.td-pp')
     if (b && !b.disabled) {
       ctx.audio.play('ui-tap')
-      if (pet?.placed && pet.spec.role !== 'learn') S.crystals += pet.spec.cost // 換掉已經擺好的就退水晶
+      if (pet?.placed && needsDeploy(pet.spec)) S.crystals += pet.spec.cost // 換掉已經擺好的就退水晶
       placing = false
       choosePet(Number(b.dataset.id) || null)
       syncUI()
@@ -752,13 +928,14 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       })
     }
     // 穿山甲：第二波起每波開打挖出水晶（第一波不挖，不然一擺下去就回本）
-    if (pet?.placed && pet.spec.role === 'supply' && S.wave > 1) {
+    if (pet) pet.glide = 1 // 鼯鼠每一波可以滑翔換一次位置
+    if (pet?.placed && pet.spec.ability === 'dig' && S.wave > 1) {
       pet.act = 1.2
       pet.anim = { kind: 'dig', t: 0, dur: 1.1, tx: pet.x, ty: pet.y, hit: false }
       gainCrystals(lv(pet.spec.dig), pet.x, pet.y - 50)
     }
     placing = false
-    if (pet && !pet.placed && pet.spec.role !== 'learn' && !petTold) {
+    if (pet && !pet.placed && needsDeploy(pet.spec) && !petTold) {
       petTold = true
       toast(`${pet.name}還在旁邊等！這一波打完，備戰時點左下角牠的卡片派牠上場`)
     }
@@ -893,9 +1070,10 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       buzz(14)
       ctx.audio.play('answer-correct')
       gainCrystals(CRYSTAL.perCorrect, e.x, e.y - 58)
-      if (pet?.placed && pet.spec.role === 'learn' && pet.bless <= 0) { pet.energy = Math.min(lv(pet.spec.need), pet.energy + 1); syncPet() }
+      if (pet?.placed && pet.spec.ability === 'bless' && pet.bless <= 0) { pet.energy = Math.min(blessNeed(), pet.energy + 1); syncPet() }
       S.rings.push({ x: e.x, y: e.y - 20, r: 16, max: 56, life: 0.42, dur: 0.42, color: '#ffe08a' })
       volley(e)
+      petAfterCorrect(e)
       // 聽音幽靈答對不再念剛點的字：孩子會以為那是下一題（#138），下一題馬上會念
       if (e.kind !== 'ghost') speak(e.word.word)
     } else {
@@ -1304,7 +1482,12 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
         const held = blocker ? blocker.slow ?? UPGRADE.soldierSlow[blocker.lv - 1] : 1
         const chill = e.chill > 0 ? e.chillF : 1
         const rush = e.charging > 0 ? BOSS_SKILL.chargeSpeed : 1
-        e.dist += e.speed * held * slowFactor() * chill * rush * dt
+        if (e.stun && e.stun > 0) e.stun -= dt
+        if (e.lost && e.lost > 0) {
+          // 枯葉蝶：迷路往回走（不會退出起點）
+          e.lost -= dt
+          e.dist = Math.max(0, e.dist - e.speed * 0.7 * dt)
+        } else if (!(e.stun && e.stun > 0)) e.dist += e.speed * held * slowFactor() * chill * rush * dt
 
         const p = pointAt(PATHS[e.path], e.dist)
         e.x = p.x; e.y = p.y
@@ -1313,6 +1496,9 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
         if (e.dist >= PATH_LEN[e.path] && rules.side?.kind === 'gold') {
           // 金幣哥布林溜走了：不扣血
           S.pops.push({ x: layout.castle.x - 40, y: layout.castle.y - 70, text: '溜走了', color: '#f2c230', life: 1.1 })
+          killEnemy(e)
+          syncUI()
+        } else if (e.dist >= PATH_LEN[e.path] && petShell(e)) {
           killEnemy(e)
           syncUI()
         } else if (e.dist >= PATH_LEN[e.path]) {
@@ -1329,7 +1515,16 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
         if (t.kind !== 'barracks' || !t.soldier) continue
         if (t.soldier.hp <= 0) {
           t.soldier.respawn += dt
-          if (t.soldier.respawn > 6) t.soldier = makeSoldier(t.slot, t.level)
+          if (t.soldier.respawn > 6 * petHeal()) {
+            t.soldier = makeSoldier(t.slot, t.level)
+            // 小蟻公主：螞蟻救護隊扶起來的
+            if (petHeal() < 1 && pet) {
+              pet.act = 0.8
+              pet.anim = { kind: 'cast', t: 0, dur: 0.7, tx: t.soldier.x, ty: t.soldier.y - 26, hit: false }
+              S.pops.push({ x: t.soldier.x, y: t.soldier.y - 50, text: '螞蟻救護隊！', color: '#ffd08a', life: 1 })
+              sparkAt(t.soldier.x, t.soldier.y - 20, 6, '255,210,140', 160)
+            }
+          }
         }
       }
 
@@ -1778,12 +1973,32 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       f.life -= dt; f.x += f.vx * dt; f.y += f.vy * dt
       if (f.kind === 'flame') { f.vx *= 0.96; f.vy = f.vy * 0.96 - 30 * dt; f.r += 40 * dt }
       else if (f.kind === 'feather') { f.vx *= 0.96; f.vy = f.vy * 0.9 + 60 * dt }
-      else if (f.kind === 'dirt' || f.kind === 'gem') f.vy += 520 * dt
+      else if (f.kind === 'dirt' || f.kind === 'gem' || f.kind === 'drop') f.vy += 520 * dt
+      else if (f.kind === 'leaf') { f.r += dt * 6; f.vx *= 0.97; f.vy = f.vy * 0.97 + 20 * dt }
+      else if (f.kind === 'note') { f.vy -= 10 * dt; f.vx = Math.sin(f.life * 8) * 30 }
       if (f.life <= 0) petFx.splice(i, 1)
     }
     if (!pet) return
+    // 小狗：開戰後沿著自己那條路，跑去擋最前面那隻；備戰時回原位
+    const g = pet.guard
+    if (pet.spec.ability === 'chase' && g && g.hp > 0 && pet.placed) {
+      const minD = (() => { for (let d = 0; d < PATH_LEN[g.path]; d += 8) if (pointAt(PATHS[g.path], d).x > ENTER_X + 30) return d; return 0 })()
+      const front = S.phase === 'battle'
+        ? S.enemies.filter((e) => e.path === g.path && e.entered && e.kind !== 'bat').sort((p, q) => q.dist - p.dist)[0]
+        : null
+      const want = Math.min(PATH_LEN[g.path] - 50, Math.max(minD, front ? front.dist + 20 : pet.homeDist))
+      const step = lv(pet.spec.run) * dt
+      if (Math.abs(want - g.dist) > 2 && petHolding === null) {
+        g.dist += Math.sign(want - g.dist) * Math.min(step, Math.abs(want - g.dist))
+        const q = pointAt(PATHS[g.path], g.dist)
+        pet.face = q.x > g.x
+        g.x = q.x; g.y = q.y; pet.x = q.x; pet.y = q.y
+        pet.moveT = 0.15
+      }
+    }
     // 黑熊擋住怪的時候，一下一下揮掌（只是演出，熊的本事是拖慢）
     if (pet.swipeCd > 0) pet.swipeCd -= dt
+    if (pet.moveT > 0) pet.moveT -= dt
     const held = petHolding
     if (held && pet.guard && pet.guard.hp > 0 && pet.swipeCd <= 0) {
       pet.swipeCd = 0.85
@@ -1793,6 +2008,15 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (!a) return
     a.t += dt
     const p = a.t / a.dur
+    if (a.kind === 'swoop' && !a.hit && p >= 0.26 && a.fx === 'claw') {
+      // 石虎、小貓撲到了：爪痕、火花、輕震
+      a.hit = true
+      sparkAt(a.tx, a.ty, 10, '255,220,150', 280)
+      petFx.push({ kind: 'claw', x: a.tx, y: a.ty, vx: 0, vy: 0, life: 0.35, dur: 0.35, r: a.tx > pet.x ? 1 : -1 })
+      S.rings.push({ x: a.tx, y: a.ty, r: 8, max: 60, life: 0.4, dur: 0.4, color: '#ffd27a' })
+      shakeCam(4, 0.14)
+      ctx.audio.play('enemy-hit')
+    }
     if (a.kind === 'swoop' && !a.hit && p >= 0.26) {
       a.hit = true
       // 啄到了：藍色火花、羽毛、一圈衝擊、畫面輕震
@@ -1822,6 +2046,37 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       shakeCam(3, 0.12)
       ctx.audio.play('explosion')
     }
+    if (a.kind === 'throw' && !a.hit && p >= 0.45) {
+      a.hit = true
+      if (a.fx === 'drop') {
+        // 水獺：潑到的水花
+        for (let k = 0; k < 12; k++) petFx.push({ kind: 'drop', x: a.tx, y: a.ty, vx: (Math.random() - 0.5) * 220, vy: -120 - Math.random() * 160, life: 0.6, dur: 0.6, r: 2.5 + Math.random() * 2.5 })
+        S.rings.push({ x: a.tx, y: a.ty + 20, r: 8, max: 46, life: 0.5, dur: 0.5, color: '#8fd8ff' })
+      } else {
+        // 獼猴：果子砸到、果汁噴開
+        sparkAt(a.tx, a.ty, 12, '255,190,80', 280)
+        for (let k = 0; k < 6; k++) petFx.push({ kind: 'drop', x: a.tx, y: a.ty, vx: (Math.random() - 0.5) * 200, vy: -100 - Math.random() * 120, life: 0.5, dur: 0.5, r: 3, x1: 1 })
+      }
+      shakeCam(3, 0.1)
+      ctx.audio.play('enemy-hit')
+    }
+    if (a.kind === 'throw' && a.fx === 'drop' && p < 0.45 && Math.random() < 0.8) {
+      // 水獺潑出去的那一道水
+      const k = p / 0.45
+      petFx.push({ kind: 'drop', x: pet.x + (a.tx - pet.x) * k, y: pet.y - 40 + (a.ty - pet.y + 40) * k - Math.sin(k * Math.PI) * 40, vx: 0, vy: 0, life: 0.25, dur: 0.25, r: 4 })
+    }
+    if (a.kind === 'cast' && !a.hit && a.fx === 'leaf') {
+      a.hit = true
+      for (let k = 0; k < 10; k++) {
+        const ang = (k / 10) * 6.28
+        petFx.push({ kind: 'leaf', x: a.tx + Math.cos(ang) * 26, y: a.ty + Math.sin(ang) * 14, vx: -Math.sin(ang) * 80, vy: Math.cos(ang) * 40, life: 1.1, dur: 1.1, r: ang })
+      }
+      S.pops.push({ x: a.tx + 18, y: a.ty - 24, text: '?', color: '#fff', life: 1 })
+    }
+    if (a.kind === 'cast' && !a.hit && a.fx === 'note') {
+      a.hit = true
+      for (let k = 0; k < 4; k++) petFx.push({ kind: 'note', x: pet.x + (k - 1.5) * 12, y: pet.y - 60, vx: 0, vy: -50 - k * 10, life: 1.2, dur: 1.2, r: 0 })
+    }
     if (a.kind === 'swipe' && !a.hit && p >= 0.4) {
       a.hit = true
       if (held) { held.shake = 0.2; held.hitF = 0.06 }
@@ -1849,17 +2104,23 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       const p = a.t / a.dur, flip = a.tx > P.x // 原圖大多面向左
       if (a.kind === 'swoop') {
         const ease = (k: number) => k * k * (3 - 2 * k)
-        if (p < 0.26) { const k = ease(p / 0.26); return { x: P.x + (a.tx - P.x) * k, y: P.y + (a.ty + 26 - P.y) * k, pose: 'slide', flip, lift: 26 + Math.sin(k * Math.PI) * 40 } }
-        if (p < 0.42) return { x: a.tx, y: a.ty + 26, pose: 'jump', flip, lift: 20 }
+        // 會飛的（藍鵲、鼯鼠）飛高高；石虎、小貓用跳的，弧度低一點、回來用走的
+        const fly = sp.role === 'air'
+        const up = fly ? 40 : 26, hold = fly ? 20 : 6
+        if (p < 0.26) { const k = ease(p / 0.26); return { x: P.x + (a.tx - P.x) * k, y: P.y + (a.ty + 26 - P.y) * k, pose: 'slide', flip, lift: hold + 6 + Math.sin(k * Math.PI) * up } }
+        if (p < 0.42) return { x: a.tx, y: a.ty + 26, pose: fly ? 'jump' : 'angry', flip, lift: hold }
         const k = ease((p - 0.42) / 0.58)
-        return { x: a.tx + (P.x - a.tx) * k, y: a.ty + 26 + (P.y - a.ty - 26) * k, pose: Math.floor(a.t * 12) % 2 ? 'jump' : 'land', flip: !flip, lift: 20 * (1 - k) + Math.sin(k * Math.PI) * 46 }
+        const back = fly ? (Math.floor(a.t * 12) % 2 ? 'jump' : 'land') : (Math.floor(a.t * 10) % 2 ? 'walk1' : 'walk2')
+        return { x: a.tx + (P.x - a.tx) * k, y: a.ty + 26 + (P.y - a.ty - 26) * k, pose: back, flip: !flip, lift: hold * (1 - k) + Math.sin(k * Math.PI) * (fly ? 46 : 12) }
       }
+      if (a.kind === 'throw') return { x: P.x, y: P.y, pose: p < 0.3 ? 'jump' : 'cheer', flip, lift: p < 0.3 ? 6 : 0 }
       if (a.kind === 'breath') return { x: P.x - (flip ? 1 : -1) * (p < 0.5 ? 4 : 0), y: P.y, pose: 'angry', flip, lift: 0 }
       if (a.kind === 'swipe') return { x: P.x + (flip ? 1 : -1) * (p < 0.4 ? 0 : 8), y: P.y, pose: p < 0.4 ? 'jump' : 'angry', flip, lift: 0 }
       if (a.kind === 'dig') return { x: P.x, y: P.y, pose: 'dig', flip: false, lift: 0 }
       if (a.kind === 'cast') return { x: P.x, y: P.y, pose: 'jump', flip, lift: Math.sin(p * Math.PI) * 14 }
     }
     if (P.guard && petHolding) return { x: P.x, y: P.y, pose: 'angry', flip: petHolding.x > P.x, lift: 0 }
+    if (P.moveT > 0) return { x: P.x, y: P.y, pose: Math.floor(S.t * 10) % 2 ? 'walk1' : 'walk2', flip: P.face, lift: 0 }
     const idle = sp.role === 'air' ? 'perch' : 'idle'
     return { x: P.x, y: P.y, pose: P.act > 0 ? 'cheer' : idle, flip: false, lift: 0 }
   }
@@ -1874,7 +2135,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
       c2d.setLineDash([6, 6]); c2d.strokeStyle = 'rgba(255,255,255,.6)'; c2d.lineWidth = 2
       c2d.beginPath(); c2d.arc(pet.x, pet.y - 30, petRange(), 0, 7); c2d.stroke(); c2d.setLineDash([])
     }
-    if (pet.bless > 0 || (sp.role === 'learn' && pet.energy >= lv(sp.need))) {
+    if (pet.bless > 0 || (sp.ability === 'bless' && pet.energy >= blessNeed())) {
       c2d.globalAlpha = 0.35 + 0.2 * Math.sin(S.t * 5)
       c2d.fillStyle = '#ffc6f2'; c2d.beginPath(); c2d.ellipse(pet.x, pet.y - 22, 34, 34, 0, 0, 7); c2d.fill()
       c2d.globalAlpha = 1
@@ -1923,6 +2184,22 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
         c2d.fillStyle = '#8fe0ff'; c2d.strokeStyle = '#ffffff'; c2d.lineWidth = 1.5
         c2d.beginPath(); c2d.moveTo(0, -f.r); c2d.lineTo(f.r * 0.7, 0); c2d.lineTo(0, f.r); c2d.lineTo(-f.r * 0.7, 0); c2d.closePath(); c2d.fill(); c2d.stroke()
         c2d.restore()
+      } else if (f.kind === 'fruit') {
+        // 獼猴丟的果子：拋物線飛過去
+        const k = 1 - t, x = f.x + (f.x1! - f.x) * k, y = f.y + (f.y1! - f.y) * k - Math.sin(k * Math.PI) * 60
+        c2d.fillStyle = '#ff9a3c'; c2d.beginPath(); c2d.arc(x, y, f.r, 0, 7); c2d.fill()
+        c2d.fillStyle = '#5fae3c'; c2d.beginPath(); c2d.ellipse(x + 3, y - f.r, 4, 2, 0.5, 0, 7); c2d.fill()
+      } else if (f.kind === 'drop') {
+        c2d.fillStyle = f.x1 ? `rgba(255,190,90,${t})` : `rgba(120,200,255,${t})`
+        c2d.beginPath(); c2d.arc(f.x, f.y, f.r, 0, 7); c2d.fill()
+      } else if (f.kind === 'leaf') {
+        c2d.save(); c2d.translate(f.x, f.y); c2d.rotate(f.r); c2d.globalAlpha = Math.min(1, t * 1.5)
+        c2d.fillStyle = '#c48a3a'; c2d.beginPath(); c2d.ellipse(0, 0, 7, 3.5, 0, 0, 7); c2d.fill()
+        c2d.strokeStyle = '#7a5020'; c2d.lineWidth = 1; c2d.beginPath(); c2d.moveTo(-6, 0); c2d.lineTo(6, 0); c2d.stroke()
+        c2d.restore()
+      } else if (f.kind === 'note') {
+        c2d.globalAlpha = Math.min(1, t * 1.5); c2d.fillStyle = '#d9c4ff'; c2d.font = 'bold 20px sans-serif'; c2d.textAlign = 'center'
+        c2d.fillText('♪', f.x, f.y); c2d.globalAlpha = 1
       } else if (f.kind === 'claw') {
         c2d.strokeStyle = `rgba(255,255,255,${t})`; c2d.lineWidth = 3.5; c2d.lineCap = 'round'
         for (let k = -1; k <= 1; k++) {
@@ -1945,7 +2222,8 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   function drawPetSpots() {
     if (!placing || !pet || S.phase !== 'build') return
     const a = 0.45 + 0.35 * Math.abs(Math.sin(S.t * 3))
-    if (pet.spec.role === 'guard') {
+    if (pet.spec.home === 'castle') return
+    if (pet.spec.home === 'path') {
       c2d.save(); c2d.globalAlpha = a; c2d.strokeStyle = '#8dff6a'; c2d.lineWidth = 10; c2d.lineCap = 'round'; c2d.setLineDash([2, 18])
       PATHS.forEach((pts) => {
         c2d.beginPath()
@@ -2248,6 +2526,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     const y = ((ev.clientY - r.top) * H) / r.height
 
     if (S.phase === 'battle') {
+      if (placing) { placePetAt(x, y); return } // 鼯鼠滑翔換位置
       const hit = pickHit(x, y)
       if (hit) tapEnemy(hit)
       else S.rings.push({ x, y, r: 6, max: 30, life: 0.3, dur: 0.3, color: 'rgba(255,255,255,.7)' })
@@ -2456,9 +2735,9 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   function guideText(): string {
     if (S.phase !== 'build') return ''
     if (!S.towers.length) return ringPick ? '同一顆再點一次，塔就蓋好了' : ringSlot !== null ? '選一種塔：箭塔會射怪、軍營會派兵擋路' : '① 點一塊閃金光的石板空地，蓋一座塔'
-    if (PET_ON && pet && !pet.placed && pet.spec.role !== 'learn')
+    if (PET_ON && pet && !pet.placed && needsDeploy(pet.spec) && pet.spec.home !== 'castle')
       return placing
-        ? (pet.spec.role === 'guard' ? `點一下發亮的路，把${pet.name}擺在那裡擋怪` : `點一下發亮的空地，把${pet.name}擺在那裡`)
+        ? (pet.spec.home === 'path' ? `點一下發亮的路，把${pet.name}擺在那裡擋怪` : `點一下發亮的空地，把${pet.name}擺在那裡`)
         : `② 帶${pet.name}上場：點左下角牠的卡片，再點地圖擺好（要 ${pet.spec.cost} 顆水晶）`
     if (S.wave === 1) return '② 塔蓋好了！可以再多蓋幾座；準備好就按右下角「開戰！」'
     return `第 ${S.wave} 波要來了：可以再蓋塔、點已經蓋好的塔升級，準備好就按「開戰！」`
@@ -2584,6 +2863,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
     if (!img[PARK ? 'p-castle' : 'tiles'] && now - artKick > 3000) { artKick = now; void (PARK ? loadArt(parkKeys) : loadArt()) }
     syncBuffs()
     autoReplay()
+    owlStep()
     if (PARK) { syncGuide(); if (incoming > 0) incoming -= real }
     // 畫面震：整張稍微放大一點點再移，邊邊不會露出上一格
     if (camT > 0 && camPx > 0) {
@@ -2606,7 +2886,7 @@ export function mountTowerDefense(root: HTMLElement, ctx: GameContext): GameHand
   if (import.meta.env.DEV) {
     ;(window as unknown as { __td?: unknown }).__td = {
       S, SLOTS, level, tapEnemy, tapSlot, sellSelected, startWave, useItem, upgradeTower, showStory,
-      pet: () => pet, placePetAt, petCast, choosePet, volley,
+      pet: () => pet, placePetAt, petCast, choosePet, volley, petAfterCorrect,
     }
   }
 

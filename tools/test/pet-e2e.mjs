@@ -28,7 +28,11 @@ await page.evaluate((sp) => {
   localStorage.setItem('td-test-pets', JSON.stringify([
     { id: 11, species: sp, name: '小' + sp, stage: 2, resting: false },
     { id: 12, species: sp === 'bear' ? 'magpie' : 'bear', name: '阿熊', stage: 1, resting: false },
-    { id: 13, species: 'otter', name: '水獺', stage: 1, resting: false },
+    { id: 13, species: 'otter', name: '水獺', stage: 1, resting: false, buff: 'swim', buffUntil: new Date(Date.now() + 40 * 60000).toISOString() },
+    { id: 14, species: 'owl', name: '咕咕', stage: 3, resting: false },
+    { id: 15, species: 'sea-turtle', name: '龜龜', stage: 2, resting: false },
+    { id: 16, species: 'leopard-cat', name: '石虎', stage: 2, resting: false },
+    { id: 17, species: 'hamster', name: '黃金鼠', stage: 1, resting: false },
   ]))
   localStorage.setItem('td-test-petart', 'https://timepark.ciyulab.com/dev/')
   localStorage.setItem('td-pet', '11')
@@ -42,6 +46,11 @@ await page.waitForTimeout(500)
 const td = () => page.evaluate(() => { const t = window.__td; const p = t.pet(); return p && { sp: p.species, placed: p.placed, x: p.x, y: p.y, energy: p.energy, bless: p.bless, lv: p.lv, cr: t.S.crystals } })
 console.log('開場', await td())
 await page.screenshot({ path: OUT + `pet-${SPECIES}-0-${W}.png` })
+if (process.env.PICK) {
+  await page.locator('.td-pet-sw').click({ force: true }); await page.waitForTimeout(600)
+  await page.screenshot({ path: OUT + `pet-pick-${W}.png` })
+  await page.locator('.td-pp-x').click({ force: true }); await page.waitForTimeout(200)
+}
 // 引導：蓋一座塔之後寵物卡發亮、有小對話框；點卡片後能擺的地方發亮
 await page.evaluate(() => { const t = window.__td; for (let i = 0; i < t.SLOTS.length && !t.S.towers.length; i++) t.tapSlot(i) })
 await page.waitForTimeout(300)
@@ -80,7 +89,7 @@ for (let k = 0; k < 80 && shots < 2; k++) {
     if (!p.spec.range) return false
     const e = t.S.enemies.find((e) => e.entered && Math.hypot(p.x - e.x, p.y - 30 - (e.y - 22)) < p.spec.range[p.lv - 1] - 10)
     if (!e) return false
-    t.volley(e); return true
+    t.volley(e); t.petAfterCorrect(e); return true
   })
   if (hit) {
     shots++
@@ -95,7 +104,7 @@ for (let k = 0; k < 60; k++) {
     if (t.S.phase === 'build') { t.startWave(); return 'build' }
     if (t.S.phase === 'done') return 'done'
     const p = t.pet()
-    if (p.spec.role === 'learn' && p.energy >= p.spec.need[p.lv - 1]) t.petCast()
+    if (p.spec.ability === 'bless' && p.energy >= p.spec.need[p.lv - 1]) t.petCast()
     // 等有怪走進寵物射程，就把那隻當題目答對，才看得到寵物出手
     const inR = p.placed && p.spec.range && t.S.enemies.find((e) => e.entered && Math.hypot(p.x - e.x, p.y - 30 - (e.y - 22)) < p.spec.range[p.lv - 1] - 10)
     if (inR) { t.S.target = inR; t.tapEnemy(inR) }

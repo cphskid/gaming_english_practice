@@ -140,12 +140,14 @@ function simulate(level, jobKey, { rate, acc, seed }) {
   let t = 0
 
   // 寵物（engine.ts 的寵物區塊）：塔蓋完、水晶夠就派出，擺在罩到最多路的點
-  const pet = petOn ? { spec: PETS[petOn], placed: false, x: 0, y: 0, path: 0, dist: 0, hp: 0, respawn: 0 } : null
+  const pet = petOn ? { spec: PETS[petOn], placed: false, x: 0, y: 0, path: 0, dist: 0, hp: 0, respawn: 0, home: 0, saves: 0, pickFrac: 0 } : null
   const placePet = () => {
     if (!pet || pet.placed || crystals < pet.spec.cost) return
     const sp = pet.spec
-    if (sp.role === 'guard') {
-      // 熊：擺在第一座塔打得到的路段最前面（大家會這樣擺）
+    if (sp.home === 'castle') {
+      pet.saves = pv(sp.saves)
+    } else if (sp.role === 'guard') {
+      // 熊、鹿、狗：擺在第一座塔打得到的路段最前面（大家會這樣擺）
       const tw = layout.slots[towers[0]?.slot ?? order[0]]
       let best = null
       paths.forEach((pts, pi) => {
@@ -156,8 +158,8 @@ function simulate(level, jobKey, { rate, acc, seed }) {
         }
       })
       if (!best) return
-      Object.assign(pet, best, { hp: pv(sp.hp) })
-    } else if (sp.role === 'air' || sp.role === 'fire') {
+      Object.assign(pet, best, { hp: pv(sp.hp), home: best.dist })
+    } else if (sp.range) {
       const r = pv(sp.range)
       const pts = paths.flatMap((p, pi) => Array.from({ length: Math.ceil(pathLen[pi] / 20) }, (_, k) => pointAt(p, k * 20)))
       let best = null
@@ -221,6 +223,20 @@ function simulate(level, jobKey, { rate, acc, seed }) {
     const s = layout.slots[tw.slot]
     return Math.hypot(s.x - e.x, s.y - 20 - (e.y - 22)) <= TOWERS.archery.range
   })
+  const petAfter = (e, petIn) => {
+    if (!pet?.placed) return
+    const sp = pet.spec
+    if (sp.role === 'control' && petIn) {
+      if (sp.ability === 'slip') { e.chill = pv(sp.secs); e.chillF = pv(sp.chillF) }
+      if (sp.ability === 'lost') e.lost = pv(sp.secs)
+      if (sp.ability === 'pounce') e.stun = pv(sp.secs)
+    }
+    if (sp.ability === 'push' && pet.hp > 0) {
+      const o = enemies.find((x) => x.path === pet.path && pet.dist - x.dist >= -4 && pet.dist - x.dist < 60)
+      if (o) o.dist = Math.max(0, o.dist - pv(sp.push))
+    }
+    if (sp.ability === 'pick') { pet.pickFrac += pv(sp.pick); const n = Math.floor(pet.pickFrac); pet.pickFrac -= n; crystals += n }
+  }
   const volley = (e) => {
     let base = 0, hits = 0
     for (const tw of towers) {
@@ -229,17 +245,27 @@ function simulate(level, jobKey, { rate, acc, seed }) {
       hits++; base += TOWERS.archery.damage
     }
     let petDmg = 0
-    if (pet?.placed && (pet.spec.role === 'air' || pet.spec.role === 'fire') &&
-      Math.hypot(pet.x - e.x, pet.y - 30 - (e.y - 22)) <= pv(pet.spec.range)) { petDmg = pv(pet.spec.damage); base += petDmg }
+    const petIn = pet?.placed && pet.spec.range && Math.hypot(pet.x - e.x, pet.y - 30 - (e.y - 22)) <= pv(pet.spec.range)
+    if (petIn && (pet.spec.role === 'air' || pet.spec.role === 'fire')) {
+      petDmg = pv(pet.spec.damage) * (pet.spec.bossMul && e.boss ? pet.spec.bossMul : 1); base += petDmg
+    }
     // 英雄守城：engine.ts 的 heroReaches()，只補箭塔罩不到的空隙
     if (heroOn && !hits && !petDmg && heroReaches(e)) { hits++; base += HERO.damage }
+    // 控場、梅花鹿、黃金鼠：跟塔打不打得到無關，答對就發動（engine.ts 的 petAfterCorrect）
+    petAfter(e, petIn)
     if (!hits && !petDmg) return
     const mult = 1 + FOCUS_STEP * Math.min(FOCUS_MAX, Math.max(0, hits - 1))
     const total = Math.round(base * mult)
     const dead = []
     e.hp -= Math.max(1, Math.round(total * job.focus * (e.boss ? job.bossBonus : 1)))
     if (e.hp <= 0) dead.push(e)
-    if (petDmg && pet.spec.role === 'fire') {
+    if (petDmg && pet.spec.ability === 'throw') {
+      const dmg = Math.max(1, Math.round(total * (pet.spec.splashShare ?? 0.5)))
+      const near = enemies.filter((o) => o !== e && o.entered && !dead.includes(o) && Math.hypot(o.x - e.x, o.y - e.y) <= (pet.spec.splash ?? 60))
+        .sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y)).slice(0, pet.spec.splashMax ?? 2)
+      for (const o of near) { o.hp -= dmg; if (o.hp <= 0) dead.push(o) }
+    }
+    if (petDmg && pet.spec.ability === 'breath') {
       const dmg = Math.max(1, Math.round(total * (pet.spec.lineShare ?? 0.5)))
       for (const o of enemies) {
         if (o === e || !o.entered || dead.includes(o) || o.path !== e.path || Math.abs(o.dist - e.dist) > (pet.spec.line ?? 90)) continue
@@ -286,16 +312,34 @@ function simulate(level, jobKey, { rate, acc, seed }) {
 
     const guard = pet?.placed && pet.spec.role === 'guard' ? pet : null
     if (guard && guard.hp <= 0 && (guard.respawn += DT) > (guard.spec.respawn ?? 6)) { guard.hp = pv(guard.spec.hp); guard.respawn = 0 }
+    // 小狗：跑去擋自己那條路最前面那隻
+    if (guard && guard.hp > 0 && guard.spec.ability === 'chase') {
+      const front = enemies.filter((e) => e.path === guard.path && e.entered).sort((a, b) => b.dist - a.dist)[0]
+      const holding = enemies.some((e) => e.path === guard.path && guard.dist - e.dist >= -4 && guard.dist - e.dist < TOWERS.barracks.blockRadius)
+      const want = Math.min(pathLen[guard.path] - 50, Math.max(guard.home * 0 + 40, front ? front.dist + 20 : guard.home))
+      if (!holding && Math.abs(want - guard.dist) > 2) guard.dist += Math.sign(want - guard.dist) * Math.min(pv(guard.spec.run) * DT, Math.abs(want - guard.dist))
+    }
     for (const e of [...enemies]) {
       let held = 1
       if (guard && guard.hp > 0 && guard.path === e.path) {
         const gap = guard.dist - e.dist
         if (gap >= -4 && gap < TOWERS.barracks.blockRadius) { held = pv(guard.spec.slow); guard.hp -= DT * 9 }
       }
-      e.dist += e.speed * held * DT
+      const chill = e.chill > 0 ? e.chillF : 1
+      if (e.chill > 0) e.chill -= DT
+      if (e.stun > 0) e.stun -= DT
+      if (e.lost > 0) { e.lost -= DT; e.dist = Math.max(0, e.dist - e.speed * 0.7 * DT) }
+      else if (!(e.stun > 0)) e.dist += e.speed * held * chill * DT
       const p = pointAt(paths[e.path], e.dist)
       e.x = p.x; e.y = p.y
       if (!e.entered && e.x > ENTER_X) e.entered = true
+      if (e.dist >= pathLen[e.path] && pet?.placed && pet.saves > 0) {
+        pet.saves--
+        const i = enemies.indexOf(e)
+        if (i >= 0) enemies.splice(i, 1)
+        if (target === e) target = null
+        continue
+      }
       if (e.dist >= pathLen[e.path]) {
         hp -= e.boss ? 3 : 1
         const i = enemies.indexOf(e)
@@ -333,7 +377,7 @@ function simulate(level, jobKey, { rate, acc, seed }) {
       if (wave >= rules.waves.length) return { win: true, hp, waves: wave, asked, correct }
       wave++
       crystals += CRYSTAL.perWave
-      if (pet?.placed && pet.spec.role === 'supply') crystals += pv(pet.spec.dig)
+      if (pet?.placed && pet.spec.ability === 'dig') crystals += pv(pet.spec.dig)
       target = null
       build()
       startWave()
@@ -442,7 +486,7 @@ function heroReport() {
 function petReport() {
   petOn = null
   const base = thresholds('plain')
-  const kinds = Object.keys(PETS).filter((k) => PETS[k].role !== 'learn' && (!process.env.PET_KINDS || process.env.PET_KINDS.split(',').includes(k)))
+  const kinds = Object.keys(PETS).filter((k) => PETS[k].role !== 'learn' && PETS[k].ability !== 'heal' && (!process.env.PET_KINDS || process.env.PET_KINDS.split(',').includes(k)))
   const rows = {}
   for (const k of kinds) { petOn = k; rows[k] = thresholds('plain') }
   petOn = null
