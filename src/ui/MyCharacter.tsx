@@ -174,9 +174,14 @@ export function MyCharacter({
             const t = TIERS[l.tier]
             return (
               <button key={l.id || 'default'} className={'pick' + (on ? ' on' : '') + (owned ? '' : ' locked')}
-                disabled={busy || !owned || on}
-                onClick={() => void (l.id ? wear(l.id, true, l.name)
-                  : wornLegion.id && wear(wornLegion.id, false, wornLegion.name))}>
+                disabled={busy || on}
+                title={owned ? undefined : '還沒有這套軍團，去道具店看看'}
+                onClick={() => {
+                  // 還沒買的軍團：以前按鈕整顆 disabled，孩子按了沒反應（#170）→ 改成帶去道具店
+                  if (!owned) { onShop(); return }
+                  void (l.id ? wear(l.id, true, l.name)
+                    : wornLegion.id && wear(wornLegion.id, false, wornLegion.name))
+                }}>
                 <LegionThumb legion={l} size={30} />
                 {l.name}
                 {!owned && <small>Lv{t.unlockLevel}．<Icon name="coin" size={12} /> {priceOf(character, t.price)}</small>}

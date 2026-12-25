@@ -552,6 +552,7 @@ h2.sec small{font-size:12px;font-weight:400;color:var(--muted)}
   color:var(--ink);font-family:inherit;font-size:14px;font-weight:700;cursor:pointer}
 .pick.on{border-color:var(--gold);background:var(--panel2)}
 .pick.locked{opacity:.5;cursor:default}
+button.pick.locked{cursor:pointer}
 .pick small{font-weight:400;font-size:12px;color:var(--muted)}
 .pick .sw{width:20px;height:20px;border-radius:6px;border:2px solid rgba(0,0,0,.35);flex:none}
 .pick .mugbox{flex:none}
