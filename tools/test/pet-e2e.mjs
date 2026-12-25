@@ -35,13 +35,24 @@ await page.evaluate((sp) => {
   localStorage.setItem('td-seen-story', JSON.stringify(['td-02:before', 'td-02:after']))
 }, SPECIES)
 await page.reload({ waitUntil: 'networkidle' }); await page.waitForSelector('.screen.wm')
-await page.locator('.wm-stop').nth(1).click(); await page.locator('.lvgo').click()
+await page.locator('.wm-stop').nth(1).click({ force: true }); await page.waitForTimeout(400); await page.locator('.wm-story').click({ timeout: 1500 }).catch(() => {}); await page.waitForTimeout(400); await page.screenshot({ path: OUT + 'pet-map-' + W + '.png' }); await page.locator('.lvgo').click()
 await page.waitForSelector('.td-cv'); await page.waitForTimeout(2500)
 await page.locator('.td-story-skip').click({ timeout: 1500 }).catch(() => {})
 await page.waitForTimeout(500)
 const td = () => page.evaluate(() => { const t = window.__td; const p = t.pet(); return p && { sp: p.species, placed: p.placed, x: p.x, y: p.y, energy: p.energy, bless: p.bless, lv: p.lv, cr: t.S.crystals } })
 console.log('開場', await td())
 await page.screenshot({ path: OUT + `pet-${SPECIES}-0-${W}.png` })
+// 引導：蓋一座塔之後寵物卡發亮、有小對話框；點卡片後能擺的地方發亮
+await page.evaluate(() => { const t = window.__td; for (let i = 0; i < t.SLOTS.length && !t.S.towers.length; i++) t.tapSlot(i) })
+await page.waitForTimeout(300)
+console.log('提示', await page.locator('.td-pet-tip').textContent().catch(() => '（沒有）'))
+await page.screenshot({ path: OUT + `pet-${SPECIES}-tip-${W}.png` })
+if (await page.locator('.td-pet.ready').count()) {
+  await page.locator('.td-pet-go').click({ force: true })
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: OUT + `pet-${SPECIES}-spots-${W}.png` })
+  await page.locator('.td-pet-go').click({ force: true }) // 取消，下面用程式擺
+}
 // 派出：學習型開場就站好；其他型找一個合法的點
 const ok = await page.evaluate(() => {
   const t = window.__td; const p = t.pet()
@@ -59,6 +70,23 @@ console.log('派出', ok, await td())
 await page.waitForTimeout(400)
 await page.screenshot({ path: OUT + `pet-${SPECIES}-1-${W}.png` })
 await page.evaluate(() => { const t = window.__td; for (let i = 0; i < t.SLOTS.length; i++) t.tapSlot(i); t.startWave() })
+// 出手特效：等怪走進寵物射程，直接打一發，連拍幾張
+let shots = 0
+for (let k = 0; k < 80 && shots < 2; k++) {
+  await page.waitForTimeout(150)
+  const hit = await page.evaluate(() => {
+    const t = window.__td; const p = t.pet()
+    if (t.S.phase === 'build') { t.startWave(); return false }
+    if (!p.spec.range) return false
+    const e = t.S.enemies.find((e) => e.entered && Math.hypot(p.x - e.x, p.y - 30 - (e.y - 22)) < p.spec.range[p.lv - 1] - 10)
+    if (!e) return false
+    t.volley(e); return true
+  })
+  if (hit) {
+    shots++
+    for (const ms of [40, 90, 160, 280]) { await page.waitForTimeout(ms === 40 ? 40 : 50); await page.screenshot({ path: OUT + `pet-${SPECIES}-hit${shots}-${ms}-${W}.png` }) }
+  }
+}
 // 一直答對（點目標），學習型集滿就放
 for (let k = 0; k < 60; k++) {
   await page.waitForTimeout(350)
@@ -68,10 +96,16 @@ for (let k = 0; k < 60; k++) {
     if (t.S.phase === 'done') return 'done'
     const p = t.pet()
     if (p.spec.role === 'learn' && p.energy >= p.spec.need[p.lv - 1]) t.petCast()
-    if (t.S.target) t.tapEnemy(t.S.target)
+    // 等有怪走進寵物射程，就把那隻當題目答對，才看得到寵物出手
+    const inR = p.placed && p.spec.range && t.S.enemies.find((e) => e.entered && Math.hypot(p.x - e.x, p.y - 30 - (e.y - 22)) < p.spec.range[p.lv - 1] - 10)
+    if (inR) { t.S.target = inR; t.tapEnemy(inR) }
+    else if (t.S.target && (!p.spec.range || t.S.enemies.filter((e) => e.entered).length > 3)) t.tapEnemy(t.S.target)
     return t.S.phase
   })
-  if (k === 12) await page.screenshot({ path: OUT + `pet-${SPECIES}-2-${W}.png` })
+  if (k === 12 || k === 20) for (const ms of [60, 140, 260]) {
+    await page.waitForTimeout(ms === 60 ? 60 : ms - (ms === 140 ? 60 : 140))
+    await page.screenshot({ path: OUT + `pet-${SPECIES}-fx${k}-${ms}-${W}.png` })
+  }
   if (r === 'done') break
 }
 console.log('結束', await td().catch(() => null))
