@@ -109,14 +109,15 @@ begin
   ), last_seg as (
     select student_id, word_id, skill, max(seg) as seg, count(*) filter (where not correct) as wrong
       from ev group by student_id, word_id, skill
+  ), okm as (  -- 最後一段的連續天數（用 join，不要逐列子查詢：正式庫有幾萬組字，逐列會慢到逾時）
+    select student_id, word_id, skill, seg, max(n) as n, max(d) as d
+      from okd group by student_id, word_id, skill, seg
+  ), m3 as (    -- 哪一天第一次湊滿 3 天＝練熟時間
+    select student_id, word_id, skill, min(first_at) as at
+      from okd where n = 3 group by student_id, word_id, skill
   )
-  select l.student_id, l.word_id, l.skill,
-         least(coalesce((select max(o.n) from okd o where o.student_id = l.student_id and o.word_id = l.word_id
-                   and o.skill = l.skill and o.seg = l.seg), 0), 99),
-         (select max(o.d) from okd o where o.student_id = l.student_id and o.word_id = l.word_id
-                   and o.skill = l.skill and o.seg = l.seg),
-         l.wrong,
-         (select min(o.first_at) from okd o where o.student_id = l.student_id and o.word_id = l.word_id
-                   and o.skill = l.skill and o.n = 3)
-    from last_seg l;
+  select l.student_id, l.word_id, l.skill, least(coalesce(k.n, 0), 99), k.d, l.wrong, m3.at
+    from last_seg l
+    left join okm k on k.student_id = l.student_id and k.word_id = l.word_id and k.skill = l.skill and k.seg = l.seg
+    left join m3 on m3.student_id = l.student_id and m3.word_id = l.word_id and m3.skill = l.skill;
 end $$;
