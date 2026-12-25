@@ -479,6 +479,32 @@ returns text language sql stable security definer set search_path = public, pg_t
    where l.user_id = auth.uid();
 $$;
 
+-- 同學＝跟我在**任何一個**樂園班的人（park_class_members），再加上主要班級（students.class_code）。
+-- 2026-12-25：樂園可以加入好幾個班，但對戰的分身／即時對戰原本只看主要班級，
+-- 主要班級沒人打過對戰的孩子（例如自己開的小班＋也在試玩班）就永遠看不到同學分身。
+-- 樂園的表還沒裝（只裝守護異世界）時只看主要班級。不含自己。
+create or replace function public.guardian_mates(p_me uuid)
+returns setof uuid language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if p_me is null then return; end if;
+  if to_regclass('public.park_class_members') is not null then
+    return query execute
+      'select b.student_id from public.park_class_members a
+         join public.park_class_members b on b.class_code = a.class_code
+        where a.student_id = $1 and b.student_id <> $1
+       union
+       select x.id from public.students me join public.students x on x.class_code = me.class_code
+        where me.id = $1 and x.id <> $1'
+      using p_me;
+  else
+    return query
+      select x.id from public.students me join public.students x on x.class_code = me.class_code
+       where me.id = p_me and x.id <> p_me;
+  end if;
+end;
+$$;
+revoke all on function public.guardian_mates(uuid) from public, anon, authenticated;
+
 -- 最高管理者。
 create or replace function public.is_admin()
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
@@ -3112,8 +3138,7 @@ begin
   end if;
 
   if p_opponent_kind = 'ghost' and p_opponent is not null and p_opponent <> v_student
-     and exists (select 1 from public.students a join public.students b on a.class_code = b.class_code
-                  where a.id = v_student and b.id = p_opponent) then
+     and p_opponent in (select public.guardian_mates(v_student)) then
     v_kind := 'ghost';
   end if;
 
@@ -3171,10 +3196,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
            where e->>1 = 'a' and e->>2 = '1')
     from (select distinct on (m.student_id) m.student_id, m.legion, m.ended_at, m.moves
             from public.versus_matches m
-            join public.students s on s.id = m.student_id
            where m.moves is not null
-             and s.class_code = public.current_class_code()
-             and m.student_id <> public.current_student_id()
+             and m.student_id in (select public.guardian_mates(public.current_student_id()))
            order by m.student_id, m.ended_at desc) g
     join public.students s on s.id = g.student_id
     left join public.characters c on c.student_id = g.student_id
@@ -3192,7 +3215,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
     join public.students s on s.id = m.student_id
    where m.student_id = p_student
      and m.moves is not null
-     and s.class_code = public.current_class_code()
+     and p_student in (select public.guardian_mates(public.current_student_id()))
    order by m.ended_at desc
    limit 1;
 $$;
@@ -3616,7 +3639,7 @@ begin
   if v_row.match_id is null and coalesce(p_seeking, false) then
     select l.student_id into v_other
       from public.live_lobby l
-     where l.class_code = v_code and l.student_id <> v_me and l.seeking
+     where l.student_id in (select public.guardian_mates(v_me)) and l.seeking
        and l.match_id is null and l.seen_at > now() - interval '6 seconds'
      -- 程度差不多（每分鐘答對差 3 題以內算同一檔）時，先配還沒對打過的同學
      order by floor(abs(l.rate - v_rate) / 3),
@@ -3647,7 +3670,7 @@ begin
         left join public.characters c on c.student_id = s.id
        where l.invite_to = v_me and l.invite_at > now() - interval '20 seconds'
          and l.seen_at > now() - interval '6 seconds' and l.match_id is null
-         and s.class_code = v_code), '[]'::jsonb),
+         and l.student_id in (select public.guardian_mates(v_me))), '[]'::jsonb),
     'online', coalesce((
       select jsonb_agg(jsonb_build_object('id', s.id, 'nickname', s.nickname,
                                           'avatar', coalesce(c.avatar, ''),
@@ -3658,7 +3681,7 @@ begin
         join public.students s on s.id = l.student_id
         left join public.characters c on c.student_id = s.id
         left join public.live_foes_of(v_me) f on f.student_id = s.id
-       where l.class_code = v_code and s.class_code = v_code and l.student_id <> v_me
+       where l.student_id in (select public.guardian_mates(v_me))
          and l.seen_at > now() - interval '6 seconds'), '[]'::jsonb));
 end;
 $$;
@@ -3676,7 +3699,7 @@ begin
   end if;
   if p_to = v_me or not exists (
        select 1 from public.live_lobby l join public.students s on s.id = l.student_id
-        where l.student_id = p_to and s.class_code = v_code
+        where l.student_id = p_to and p_to in (select public.guardian_mates(v_me))
           and l.seen_at > now() - interval '6 seconds') then
     return false;
   end if;
@@ -3701,8 +3724,7 @@ begin
   perform 1 from public.live_lobby where student_id in (v_me, p_from)
    order by student_id for update;
   select count(*) into v_n from public.live_lobby l
-    join public.students s on s.id = l.student_id
-   where s.class_code = v_code
+   where (l.student_id = v_me or l.student_id in (select public.guardian_mates(v_me)))
      and ((l.student_id = p_from and l.invite_to = v_me and l.invite_at > now() - interval '20 seconds'
            and l.seen_at > now() - interval '6 seconds')
        or l.student_id = v_me)
